@@ -64,7 +64,7 @@ class CopyTests(unittest.TestCase):
 
     def test_input_directory_configuration_is_rebased(self):
         inputs = self.root / 'inputs'; inputs.mkdir()
-        (inputs / 'run.mg5').write_text('generate p p > e+ e-\n')
+        (inputs / 'run.mg5').write_text('generate p p > e+ e-\noutput RUN\nlaunch RUN\ndone\n')
         (inputs / 'card.dat').write_text('custom')
         (self.source / 'config.yml').write_text(yaml.safe_dump({
             'run': {'name': 'dir', 'mode': 'condor', 'outputs': ['lhe']},

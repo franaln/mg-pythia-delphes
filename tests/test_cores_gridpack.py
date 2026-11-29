@@ -126,7 +126,7 @@ class CoresTests(Fixture):
         production = self.prepare(config)
         run_mg5 = read_member(Path(production.output_dir) / 'run_sample.tar.gz', 'run.mg5')
         self.assertIn('output RUN\nset run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN\nshower=Pythia8\n', run_mg5)
-        (source / 'run.mg5').write_text('generate p p > e+ e-\ndone\n')
+        (source / 'run.mg5').write_text('generate p p > e+ e-\noutput RUN\ndone\n')
         with self.assertRaisesRegex(ValueError, 'launch'):
             self.prepare(config, 'without-launch')
 

@@ -82,6 +82,14 @@ The block is saved unchanged in `config.yml`. Models other than `sm` require
 matching cards; creation does not generate model-specific cards or check
 MadGraph syntax.
 
+Do not put `output` or `launch` in the process block or in `cards.proc`. mgpd
+adds `output RUN` and `launch RUN` itself, and another `output` would write a
+second process directory, which is slow for loop-induced processes. A
+`proc_card_mg5.dat` copied from MadGraph usually ends with `output ...`; remove
+that line. Validation and preparation report the offending lines. A complete
+`run.mg5` (`input_dir`, `input_dirs`, `input_files`) must contain exactly one
+`output RUN`, because the workers read results from `RUN`.
+
 To copy an existing configuration directory and optionally change its settings:
 
 ```bash

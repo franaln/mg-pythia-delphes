@@ -152,7 +152,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_recursive_input_symlink_is_rejected_before_creating_output(self):
         base = self.root / 'inputs'; base.mkdir()
-        (base / 'run.mg5').write_text('generate p p > e+ e-\nlaunch RUN\n')
+        (base / 'run.mg5').write_text('generate p p > e+ e-\noutput RUN\nlaunch RUN\n')
         with tempfile.TemporaryDirectory() as outside:
             (base / 'escape').symlink_to(outside, target_is_directory=True)
             config = {'run': {'name': 'input', 'mode': 'local-apptainer', 'image': str(self.image), 'outputs': ['lhe']},

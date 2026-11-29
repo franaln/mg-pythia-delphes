@@ -68,7 +68,7 @@ class ProcessTests(unittest.TestCase):
                     action()
                 self.assertFalse((self.root / 'bad').exists())
         inputs = source / 'inputs'; inputs.mkdir()
-        (inputs / 'run.mg5').write_text('generate p p > e+ e-\n')
+        (inputs / 'run.mg5').write_text('generate p p > e+ e-\noutput RUN\nlaunch RUN\ndone\n')
         for key, value in [('input_dir', 'inputs'), ('input_dirs', {'one': 'inputs'}),
                            ('input_files', ['inputs/run.mg5'])]:
             (source / 'config.yml').write_text(yaml.safe_dump({

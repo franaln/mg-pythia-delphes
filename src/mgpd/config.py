@@ -234,7 +234,61 @@ def validate_config(config, base_directory=None):
         if not path.is_file():
             raise ValueError(f'Input file does not exist: {path}')
 
+    if gridpack is None:
+        check_madgraph_commands(config, base_directory)
+
     return config
+
+
+MG_COMMAND = re.compile(r'^\s*(output|launch)(?=\s|$)(?:\s+(\S+))?', re.IGNORECASE)
+
+
+def _commands(text):
+    """(line number, command, first argument, line) for output/launch commands."""
+    for number, line in enumerate(text.splitlines(), 1):
+        match = MG_COMMAND.match(line.split('#', 1)[0])
+        if match:
+            yield number, match[1].lower(), match[2], line.strip()
+
+
+def check_madgraph_commands(config, base_directory=None):
+    """Reject output/launch commands that duplicate or break the generated ones.
+
+    The process block or proc card is wrapped with 'output RUN' and
+    'launch RUN'; another output writes a second process directory (slow for
+    loop-induced processes) and another launch runs a second generation.
+    A complete run.mg5 must create exactly the RUN directory the workers read.
+    """
+    def resolve(path):
+        path = Path(path)
+        return Path(base_directory) / path if base_directory is not None and not path.is_absolute() else path
+
+    if 'input_dirs' in config or 'input_dir' in config or 'input_files' in config:
+        if 'input_dirs' in config:
+            files = [resolve(directory) / 'run.mg5' for directory in config['input_dirs'].values()]
+        elif 'input_dir' in config:
+            files = [resolve(config['input_dir']) / 'run.mg5']
+        else:
+            files = [resolve(path) for path in config['input_files'] if Path(path).name == 'run.mg5']
+        for path in files:
+            commands = list(_commands(path.read_text()))
+            outputs = [command for command in commands if command[1] == 'output']
+            if len(outputs) != 1 or outputs[0][2] != 'RUN':
+                found = '; '.join(f'line {number}: {line}' for number, _, _, line in outputs) or 'none'
+                raise ValueError(f'{path} must contain exactly one "output RUN" command '
+                                 f'(the workers read results from RUN); found {found}')
+        return
+
+    if 'proc' in config.get('cards', {}):
+        source = resolve(config['cards']['proc'])
+        text, name = source.read_text(), f'Process card {source}'
+    else:
+        text, name = str(config.get('process', '')), 'The process block'
+    commands = list(_commands(text))
+    if commands:
+        found = '; '.join(f'line {number}: {line}' for number, _, _, line in commands)
+        raise ValueError(f'{name} must not contain output/launch commands ({found}): mgpd adds '
+                         '"output RUN" and "launch RUN" itself. Remove those lines.')
 
 
 def load_config(config_file, run_mode=None):
