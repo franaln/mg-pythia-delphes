@@ -1,0 +1,17 @@
+# Stage 1: one job runs the survey (multicore) and returns a gridpack.
+# MadSpin, Pythia8 and Delphes cards belong to stage 2 (events.yml).
+run:
+  name: tt_gridpack
+  mode: condor
+  image: mg-pythia-delphes-3.3.2
+  nevents: 100
+  njobs: 1
+  gridpack: create
+  outputs: [gridpack, log]
+process: |
+  import model sm
+  generate p p > t t~
+cards:
+  run: ../example1_process/run_card.dat
+options:
+  seed: 1001

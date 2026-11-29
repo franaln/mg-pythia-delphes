@@ -142,10 +142,15 @@ def prepare_recovery(output_dir, output, job_ids=None, **policy):
                                   'parent_plan_sha256': parent.manifest['plan_sha256'],
                                   'job_ids': reservation['job_ids'], 'policy': plan['policy'],
                                   'selection': reservation['selection']}}
+            # Resources and gridpack identity are frozen with the parent plan;
+            # plans prepared before these options have neither key.
+            frozen = {key: copy.deepcopy(value) for key, value in parent.manifest['execution'].items()
+                      if key in ('resources', 'gridpack')}
             submit_file = None
             if mode in ('condor', 'jupiter'):
-                submit_file = prepare_condor_submission(child['config'], str(child_dir), child['image'], jobs, identity)
-            child['execution'] = {'submit_file': submit_file}
+                submit_file = prepare_condor_submission(child['config'], str(child_dir), child['image'], jobs, identity,
+                                                        resources=frozen.get('resources'))
+            child['execution'] = {'submit_file': submit_file, **frozen}
             child['execution_input_sha256'] = {str(path.relative_to(child_dir)): file_sha256(path)
                                                for path in child_dir.rglob('*') if path.is_file()}
             child['plan_sha256'] = plan_sha256(child)

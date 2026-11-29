@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import io
 import tarfile
 import time
 
@@ -65,6 +66,11 @@ def check_prepared(output, entry):
             if hashlib.sha256((output / relative).read_bytes()).hexdigest() != manifest['execution_input_sha256'][relative]:
                 raise ValueError(f'Input checksum mismatch: {relative}')
             with tarfile.open(output / relative) as archive:
+                if manifest['execution'].get('gridpack', {}).get('stage') == 'run':
+                    # Gridpack event production: the seed is a gridrun argument.
+                    if not any(Path(member.name).name == 'gridpack.tar.gz' for member in archive.getmembers()):
+                        raise ValueError('Sample archive is missing gridpack.tar.gz')
+                    continue
                 if not any(Path(member.name).name == 'run.mg5' for member in archive.getmembers()):
                     raise ValueError('Sample archive is missing run.mg5')
                 member = next(member for member in archive.getmembers() if Path(member.name).name == 'run.mg5')
@@ -83,9 +89,36 @@ def run_command(command, cwd, log, timeout):
                        check=True, timeout=timeout)
 
 
+def placeholder_gridpack(path):
+    """A structurally valid stand-in for preparation checks; it cannot generate events."""
+    with tarfile.open(path, 'w:gz') as archive:
+        for name in ('run.sh', 'madevent/bin/gridrun'):
+            data = b'#!/bin/bash\necho "placeholder gridpack for preparation tests" >&2\nexit 1\n'
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            archive.addfile(info, io.BytesIO(data))
+
+
 def run_example(entry, args, result):
     directory = EXAMPLES / Path(entry['config']).parent
-    config = load_project_config(EXAMPLES / entry['config'])
+    if 'modes' in entry and args.mode not in entry['modes']:
+        result.update(state='skipped', reason=f"Example supports only {entry['modes']}")
+        return
+    source = EXAMPLES / entry['config']
+    raw = yaml.safe_load(source.read_text())
+    gridpack = raw['run'].get('gridpack')
+    if gridpack not in (None, False, 'create') and not (directory / gridpack).is_file():
+        # The event stage needs the stage-1 output; dry runs use a stand-in.
+        if args.execute:
+            raise ValueError(f'Gridpack {gridpack} is missing; run the gridpack creation example first')
+        work_gridpack = args.output / entry['name'] / 'placeholder_gridpack.tar.gz'
+        work_gridpack.parent.mkdir()
+        placeholder_gridpack(work_gridpack)
+        raw['run']['gridpack'] = str(work_gridpack)
+        result['placeholder_gridpack'] = str(work_gridpack)
+        source = work_gridpack.parent / 'source_config.yml'
+        source.write_text(yaml.safe_dump(raw, sort_keys=False))
+    config = load_project_config(source, base_directory=directory)
     config['run']['nevents'] = args.events
     image = args.image or config['run']['image']
     if args.mode == 'local-docker' and image.startswith('mg-pythia-delphes-'):
@@ -94,7 +127,7 @@ def run_example(entry, args, result):
         image = f'/opt/images/{image}.sif'
     config['run']['image'] = image
     work = args.output / entry['name']
-    work.mkdir()
+    work.mkdir(exist_ok=True)
     config_path = work / 'test_config.yml'
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     production = work / 'production'

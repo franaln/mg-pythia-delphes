@@ -1,0 +1,18 @@
+# Stage 2: event production from the stage-1 gridpack. Extract it first:
+#   tar -xzf ../create-production/output_tt_gridpack_*.tar.gz --wildcards '*_gridpack.tar.gz'
+# and point run.gridpack at the extracted file. Each job runs gridrun with its
+# own seed (single core in MadGraph), then MadSpin, Pythia8 and Delphes.
+run:
+  name: tt_events
+  mode: condor
+  image: mg-pythia-delphes-3.3.2
+  nevents: 100
+  njobs: 2
+  gridpack: output_tt_gridpack_CLUSTER_0_gridpack.tar.gz
+  outputs: [lhe, root, lhco, log]
+cards:
+  madspin: madspin_card.dat
+  pythia: ../example1_process/pythia8_card.dat
+  delphes: ../example1_process/delphes_card_ATLAS.dat
+options:
+  seed: 2001

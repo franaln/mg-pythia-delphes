@@ -97,7 +97,7 @@ Path('executed.mg5').write_bytes(Path('run.mg5').read_bytes())
                 shutil.copyfile(source, work / source.name)
             command = ['bash', str(work / 'run_mgpd_condor.sh'), job['sample'],
                        f'run_{job["sample"]}.tar.gz', ' '.join(job['outputs']),
-                       'output_sample_123_0', str(job['seed'])]
+                       'output_sample_123_0', str(job['seed']), '4']  # $$(Cpus) of the slot
             result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True)
             return result, loaded, job, work
         # Bypass only the container boundary. Run the generated wrapper via the

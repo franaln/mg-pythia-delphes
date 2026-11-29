@@ -139,6 +139,8 @@ repeatable sequence; omit it or use `RANDOM` for a random starting point.
 | `cards.param` | Parameter card, or a mapping of names to cards for a scan |
 | `run.email`, `run.requirements` | Condor notification address and requirements expression |
 | `options.ecm`, `options.extra` | Centre-of-mass energy in GeV and additional MadGraph commands |
+| `run.cores` | Cores per job: `slot` (Condor default) or an integer; see [Multicore jobs](#multicore-jobs) |
+| `run.gridpack` | `create`, or a gridpack file to produce events from; see [Gridpacks](#gridpacks) |
 
 `local` is the default: it selects Apptainer on hostname `jupiter`, Docker
 elsewhere. Choose an image appropriate for that backend; local jobs run
@@ -169,6 +171,72 @@ Input preparation, simulation and final archive creation failures remain fatal.
 Successful execution does not establish output completeness: run
 `mgpd validate-results` to check the requested outputs. This behavior applies to
 newly prepared jobs; saved preparations retain their frozen wrappers.
+
+## Multicore jobs
+
+MadGraph runs survey/refine channels and splits the Pythia8 shower over
+`nb_core` cores. `run.cores` sets this per job:
+
+| Value | Submit file | `run.mg5` |
+| --- | --- | --- |
+| `slot` (Condor default) | no `request_cpus`; passes `$$(Cpus)` to the worker | `set run_mode 2`, `set nb_core` = CPUs of the matched slot |
+| integer `N` | `request_cpus = N` | `set run_mode 2`, `set nb_core N` |
+
+JUPITER slots are static (2–4 CPUs): a job owns its whole slot whatever it
+requests, so `slot` uses every CPU there without restricting where jobs run.
+An integer only matches slots with at least `N` CPUs. Local modes keep the image
+default unless an integer is given. Each parallel channel is a separate
+process, so memory use grows with the core count.
+
+The images' global MadGraph configuration sets `run_mode = 0` and `nb_core = 1`,
+which madevent reads after the `set` commands of the mg5 session. New
+preparations therefore also write both values into the process configuration
+(`save options RUN/Cards/me5_configuration.txt run_mode nb_core` before
+`launch`). Without it, channels run one at a time whatever `nb_core` says.
+
+The former `expert` block (`expert.mode`, `expert.ncores`) has been removed;
+preparation and validation reject it with the `run.cores` replacement. Remove
+the block to use the slot default, or replace `mode: multi` + `ncores: N`
+with `run.cores: N`. Saved productions and their recoveries
+are not affected and keep the settings they were prepared with.
+
+## Gridpacks
+
+A gridpack production runs the survey once and lets every job generate events
+from the resulting grids. It has two separate productions, both Condor only:
+
+1. `run.gridpack: create` with `njobs: 1` and `outputs: [gridpack, log]`. The
+   job runs the survey (multicore, see above) and returns
+   `output_<sample>_<cluster>_0_gridpack.tar.gz`. Do not give MadSpin, Pythia8
+   or Delphes cards here: MadGraph cannot create a gridpack with a MadSpin card.
+2. `run.gridpack: path/to/..._gridpack.tar.gz` for the event production. Give
+   only `nevents`, `njobs`, `outputs`, `options.seed` and optional
+   `cards.madspin`, `cards.pythia`, `cards.delphes`: the process and the run and
+   parameter cards are fixed by the gridpack. Each job runs `gridrun` with
+   its own seed, then MadSpin, Pythia8 and Delphes as usual.
+
+```bash
+mgpd prepare create.yml -o create-production --mode condor
+mgpd execute create-production
+mgpd validate-results create-production
+tar -xzf create-production/output_tt_gridpack_*.tar.gz --wildcards '*_gridpack.tar.gz'
+# set run.gridpack in events.yml to the extracted file
+mgpd prepare events.yml -o events-production --mode condor
+```
+
+See [example12_gridpack](examples/example12_gridpack). The event production
+records the gridpack's SHA256 and copies it into its inputs, so later changes
+to the file do not affect it. Use the same image for both stages.
+
+Limitations (MadGraph 3.3.2 and 3.5.6):
+
+- Event generation from a gridpack is single-core: `gridrun` forces one core.
+  `run.cores` then only speeds up the Pythia8 shower. If event generation
+  (refine) dominates the run time, as for loop-induced processes, several
+  multicore jobs without a gridpack finish sooner than gridpack jobs.
+- The survey uses fixed gridpack precision (`accuracy 0.01`, 8 iterations),
+  and the cross section recorded in each job comes from that survey.
+- Loop-induced (`[noborn=QCD]`) processes and MLM matching are supported.
 
 ## Status and validation
 

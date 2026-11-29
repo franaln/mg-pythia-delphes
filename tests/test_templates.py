@@ -18,7 +18,7 @@ class TemplateTests(unittest.TestCase):
     def test_madgraph_template_substitutes_all_fields(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'run.mg5'
-            values = {'process': 'generate p p > e+ e-', 'expert_options': 'set nb_core 1',
+            values = {'process': 'generate p p > e+ e-', 'core_options': 'set nb_core 1',
                       'run_madspin': '', 'run_pythia': 'shower=OFF', 'run_delphes': '',
                       'cards': 'cards/run_card.dat', 'options': 'set nevents 100'}
             create_file_from_template('run.mg5', path, values)
@@ -32,7 +32,8 @@ class TemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'job.sub'
             values = {key: 'example' for key in ('container_image', 'input_file', 'arguments',
-                                               'notifications', 'requirements', 'jobs', 'transfer_inputs')}
+                                               'notifications', 'requirements', 'jobs', 'transfer_inputs',
+                                               'resources')}
             create_file_from_template('job.sub', path, values)
             text = path.read_text()
             self.assertIn('job_name = $(Cluster)_$(Process)', text)

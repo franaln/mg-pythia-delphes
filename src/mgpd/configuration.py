@@ -17,7 +17,7 @@ class ConfigWriteUnknown(RuntimeError):
     """Atomic publication happened but durability/cleanup could not be confirmed."""
 
 
-ROOT_KEYS = {'run', 'process', 'cards', 'options', 'expert', 'input_dir', 'input_dirs', 'input_files'}
+ROOT_KEYS = {'run', 'process', 'cards', 'options', 'input_dir', 'input_dirs', 'input_files'}
 
 
 def _digest(content):

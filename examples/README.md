@@ -16,15 +16,20 @@ that directory. Use the installed `mgpd` command with the supplied YAML/cards.
 | `example9_smoke_madspin` | Small SM Z production, MadSpin decay to electrons, Pythia + Delphes | None |
 | `example10_shower_only` | Pythia without Delphes | None |
 | `example11_merge_smoke` | Two SM jobs with LHE, ROOT and LHCO for live merging checks | None |
+| `example12_gridpack` | Two-stage gridpack: `create.yml` (catalog `example12_gridpack_create`), then `events.yml` with MadSpin, Pythia + Delphes | `events.yml` needs the stage-1 gridpack |
 | `example_with_madspin` | Original loop-induced Higgs-pair production with MadSpin | Custom UFO model |
 | `example_hh_loop` | Original loop-induced Higgs-pair production | Custom UFO model |
 
-The SM smoke examples request 100 events per job, two jobs per sample, one
-core, and image version `3.5.6`. `example6_input_dirs` has two samples (four
+The SM smoke examples request 100 events per job, two jobs per sample, the
+cores of one Condor slot, and image version `3.5.6`. `example6_input_dirs` has two samples (four
 jobs total). The original physics examples retain their configurations and may
 be expensive even when the event count is reduced. In particular, the original
 Higgs examples import `SM_LQHH_MU2-LAM3-LAM1-LAM2`; preparation does not establish
 that this UFO model is installed in a selected container.
+
+Condor examples use every CPU of the matched slot (`run.cores: slot`, the
+default). See [Multicore jobs](../README.md#multicore-jobs)
+and [Gridpacks](../README.md#gridpacks).
 
 ## Running an example
 

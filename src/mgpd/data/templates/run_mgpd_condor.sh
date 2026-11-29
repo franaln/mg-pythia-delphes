@@ -18,6 +18,7 @@ echo "outputs       = "${outputs}
 echo "output_name   = "${output_name}
 echo "output_file   = "${output_file}
 echo "seed          = "${5:-}
+echo "slot cpus     = "${6:-}
 echo ""
 
 job_dir=$PWD
@@ -25,17 +26,58 @@ job_dir=$PWD
 echo "> Preparing input files "
 tar -xzmf "${input_file}" || exit 1
 seed=${5:-}
+cpus=${6:-}
 if [[ ! "$seed" =~ ^[1-9][0-9]{0,4}$ ]] || (( seed > 30080 )); then
     echo "ERROR: seed must be an integer from 1 to 30080" >&2
     exit 1
 fi
-if [ "$(grep -Eic '^[[:space:]]*set[[:space:]]+iseed([[:space:]]|=)' run.mg5)" != 1 ] ||
-   [ "$(grep -c '^set iseed = XXXX$' run.mg5)" != 1 ]; then
-    echo "ERROR: expected exactly one seed command: set iseed = XXXX" >&2
-    exit 1
+# The frozen input selects the stage: a standard run, gridpack creation or
+# event production from a gridpack (which has no run.mg5).
+mgpd_mode=standard
+if [ -e mgpd_mode ]; then
+    mgpd_mode=$(cat mgpd_mode)
 fi
-sed "s/^set iseed = XXXX$/set iseed = ${seed}/" run.mg5 > run.mg5.tmp || exit 1
-mv -- run.mg5.tmp run.mg5 || exit 1
+case "${mgpd_mode}" in
+    standard|gridpack-create|gridpack-run) ;;
+    *) echo "ERROR: unknown mgpd_mode: ${mgpd_mode}" >&2; exit 1 ;;
+esac
+# MGPD_NB_CORE asks for the CPU count of the matched slot (sixth argument).
+check_cpus() {
+    if [[ ! "$cpus" =~ ^[1-9][0-9]{0,2}$ ]] || (( cpus > 256 )); then
+        echo "ERROR: slot CPU count must be an integer from 1 to 256" >&2
+        exit 1
+    fi
+}
+if [ "${mgpd_mode}" != gridpack-run ]; then
+    if [ "$(grep -Eic '^[[:space:]]*set[[:space:]]+iseed([[:space:]]|=)' run.mg5)" != 1 ] ||
+       [ "$(grep -c '^set iseed = XXXX$' run.mg5)" != 1 ]; then
+        echo "ERROR: expected exactly one seed command: set iseed = XXXX" >&2
+        exit 1
+    fi
+    sed "s/^set iseed = XXXX$/set iseed = ${seed}/" run.mg5 > run.mg5.tmp || exit 1
+    mv -- run.mg5.tmp run.mg5 || exit 1
+    if grep -q 'MGPD_NB_CORE' run.mg5; then
+        check_cpus
+        if [ "$(grep -c 'MGPD_NB_CORE' run.mg5)" != 1 ] || [ "$(grep -c '^set nb_core MGPD_NB_CORE$' run.mg5)" != 1 ]; then
+            echo "ERROR: expected exactly one command: set nb_core MGPD_NB_CORE" >&2
+            exit 1
+        fi
+        sed "s/^set nb_core MGPD_NB_CORE$/set nb_core ${cpus}/" run.mg5 > run.mg5.tmp || exit 1
+        mv -- run.mg5.tmp run.mg5 || exit 1
+    fi
+else
+    gp_nevents=$(sed -n 's/^nevents=\([1-9][0-9]*\)$/\1/p' gridpack_run.cfg)
+    if [ -z "${gp_nevents}" ] || [ "$(grep -c '^nb_core=' gridpack_run.cfg)" != 1 ] ||
+       ! grep -Eq '^nb_core=(MGPD_NB_CORE|[1-9][0-9]*|)$' gridpack_run.cfg; then
+        echo "ERROR: malformed gridpack_run.cfg" >&2
+        exit 1
+    fi
+    gp_cores=$(sed -n 's/^nb_core=//p' gridpack_run.cfg)
+    if [ "${gp_cores}" = MGPD_NB_CORE ]; then
+        check_cpus
+        gp_cores=${cpus}
+    fi
+fi
 rm "${input_file}"
 ls
 
@@ -46,17 +88,76 @@ if [ -z ${MG_DIR+x} ] ; then
     source /setup_mg_pythia_delphes.sh
 fi
 
-run_dir=${job_dir}/RUN
+if [ "${mgpd_mode}" = gridpack-run ]; then
+    # Stage 2: generate from the frozen gridpack (single-core in MadGraph),
+    # then shower/simulate inside its process directory.
+    mkdir gridpack && tar -xzmf gridpack.tar.gz -C gridpack || exit 1
+    rm -f gridpack.tar.gz
+    run_dir=${job_dir}/gridpack/madevent
+    if [ ! -x "${run_dir}/bin/gridrun" ]; then
+        echo "ERROR: gridpack.tar.gz is not a MadGraph LO gridpack" >&2
+        exit 1
+    fi
+    for card in madspin_card.dat pythia8_card.dat delphes_card.dat; do
+        rm -f "${run_dir}/Cards/${card}"
+        if [ -f "cards/${card}" ]; then
+            cp "cards/${card}" "${run_dir}/Cards/${card}" || exit 1
+        fi
+    done
+    if [ -n "${gp_cores}" ]; then
+        # Later entries override earlier ones; used by the Pythia8 shower.
+        printf '\nrun_mode = 2\nnb_core = %s\n' "${gp_cores}" >> "${run_dir}/Cards/me5_configuration.txt" || exit 1
+    fi
+    if ! (cd gridpack &&
+          export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
+          ./madevent/bin/gridrun "${gp_nevents}" "${seed}" 1); then
+        echo "ERROR running the gridpack; preserving working directory for diagnosis" >&2
+        exit 1
+    fi
+    base_dir_name=GridRun_${seed}
+    if [ ! -f "${run_dir}/Events/${base_dir_name}/unweighted_events.lhe.gz" ]; then
+        echo "ERROR: gridpack produced no events in Events/${base_dir_name}" >&2
+        exit 1
+    fi
+    output_dir_name=${base_dir_name}
+    if [ -d "${run_dir}/Events/${base_dir_name}_decayed_1" ]; then
+        output_dir_name=${base_dir_name}_decayed_1
+    fi
+    if [ -f "${run_dir}/Cards/pythia8_card.dat" ]; then
+        echo "pythia8 --no_default ${output_dir_name}" > shower.cmd
+        if ! (cd "${run_dir}" && ./bin/madevent "${job_dir}/shower.cmd"); then
+            echo "ERROR running Pythia8/Delphes; preserving working directory for diagnosis" >&2
+            exit 1
+        fi
+    fi
+    # Native files use the run tag frozen in the gridpack; use this sample's name.
+    gp_output_dir=${run_dir}/Events/${output_dir_name}
+    for kind in delphes_events.root pythia8_events.hepmc.gz; do
+        matches=("${gp_output_dir}"/*_"${kind}")
+        if [ "${#matches[@]}" = 1 ] && [ -f "${matches[0]}" ] &&
+           [ "${matches[0]}" != "${gp_output_dir}/${run_name}_${kind}" ]; then
+            mv -- "${matches[0]}" "${gp_output_dir}/${run_name}_${kind}"
+        fi
+    done
+    matches=("${gp_output_dir}/${output_dir_name}"_*_banner.txt)
+    if [ "${#matches[@]}" = 1 ] && [ -f "${matches[0]}" ] &&
+       [ "${matches[0]}" != "${gp_output_dir}/${output_dir_name}_${run_name}_banner.txt" ]; then
+        cp -- "${matches[0]}" "${gp_output_dir}/${output_dir_name}_${run_name}_banner.txt"
+    fi
+else
+    run_dir=${job_dir}/RUN
+    base_dir_name=run_01
 
-if ! mg5_aMC run.mg5; then
-    echo "ERROR running MadGraph; preserving working directory for diagnosis" >&2
-    exit 1
-fi
+    if ! mg5_aMC run.mg5; then
+        echo "ERROR running MadGraph; preserving working directory for diagnosis" >&2
+        exit 1
+    fi
 
-if [ -d ${run_dir}/Events/run_01_decayed_1 ] ; then
-    output_dir_name=run_01_decayed_1
-elif  [ -d ${run_dir}/Events/run_01 ] ; then
-    output_dir_name=run_01
+    if [ -d ${run_dir}/Events/run_01_decayed_1 ] ; then
+        output_dir_name=run_01_decayed_1
+    elif  [ -d ${run_dir}/Events/run_01 ] ; then
+        output_dir_name=run_01
+    fi
 fi
 
 output_dir=${run_dir}/Events/${output_dir_name}
@@ -134,9 +235,16 @@ if [[ "${outputs}" =~ "lhe" ]]; then
         all_output_files+=("${prepared_output}")
     fi
 
-    if [[ "${output_dir_name}" =~ "decayed" && -f "${run_dir}/Events/run_01/unweighted_events.lhe" ]]; then
+    # Gridpack runs keep the pre-decay events compressed.
+    lhe_before=${run_dir}/Events/${base_dir_name}/unweighted_events.lhe
+    compress_before="gzip -c"
+    if [ ! -f "${lhe_before}" ] && [ -f "${lhe_before}.gz" ]; then
+        lhe_before=${lhe_before}.gz
+        compress_before=cat
+    fi
+    if [[ "${output_dir_name}" =~ "decayed" && -f "${lhe_before}" ]]; then
         output_file_lhe_before=${output_name}_unweighted_events_before_decay.lhe.gz
-        if gzip -c "${run_dir}/Events/run_01/unweighted_events.lhe" > "${output_dir}/${output_file_lhe_before}.pending" &&
+        if ${compress_before} "${lhe_before}" > "${output_dir}/${output_file_lhe_before}.pending" &&
            mv -- "${output_dir}/${output_file_lhe_before}.pending" "${output_dir}/${output_file_lhe_before}"; then
             all_output_files+=("${output_file_lhe_before}")
         else
@@ -175,6 +283,16 @@ if [[ "${outputs}" =~ "lhco" ]] ; then
         rm -f -- "${staged_lhco}" || echo "WARNING: could not remove staged LHCO" >&2
     fi
     rm -f -- "${output_dir}/${output_file_tmp_lhco}" || echo "WARNING: could not remove temporary LHCO" >&2
+fi
+
+## Gridpack (stage 1 of a gridpack production)
+if [[ "${outputs}" =~ "gridpack" ]]; then
+    if [ -f "${run_dir}/run_01_gridpack.tar.gz" ] &&
+       mv -- "${run_dir}/run_01_gridpack.tar.gz" "${output_dir}/${output_name}_gridpack.tar.gz"; then
+        all_output_files+=("${output_name}_gridpack.tar.gz")
+    else
+        echo "WARNING: missing gridpack RUN/run_01_gridpack.tar.gz; keeping other requested outputs" >&2
+    fi
 fi
 
 if [[ "${outputs}" =~ "all" ]] ; then

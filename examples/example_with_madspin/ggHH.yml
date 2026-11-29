@@ -17,5 +17,3 @@ options:
     seed: random
     use_syst: False
 
-expert:
-    mode: multi

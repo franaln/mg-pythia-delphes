@@ -20,7 +20,8 @@ from .storage import (
     read_production_manifest,
     write_manifest,
 )
-from .config import get_config_options, get_expert_options, resolve_container_image, validate_config, resolve_run_mode
+from .config import (core_options, get_config_options, gridpack_mode,
+                     resolve_container_image, resolve_cores, resolve_run_mode, validate_config)
 
 RUN_MODE_CONDOR_ALIASES = ('condor', 'jupiter')
 
@@ -48,9 +49,72 @@ def render_seeded_run(text, seed):
     return '\n'.join(lines + [f'set iseed = {seed}', 'done', ''])
 
 
+GRIDPACK_SWITCH = re.compile(r'^\s*(shower|detector|analysis|madspin)\s*=', re.IGNORECASE)
+GRIDPACK_SHOWER_CARD = re.compile(r'^\s*\S*(pythia8|delphes|madspin)\S*\.dat\s*$', re.IGNORECASE)
+LAUNCH = re.compile(r'^\s*launch(\s|$)')
+# madevent rebuilds its job pool from Cards/me5_configuration.txt (read after the
+# image's global configuration, which sets run_mode 0 / nb_core 1); 'set' in the
+# mg5 session alone leaves one worker. Saving both keys there before launch
+# makes the session values effective.
+SAVE_CORE_OPTIONS = 'save options RUN/Cards/me5_configuration.txt run_mode nb_core'
+
+
+def insert_before_launch(text, commands):
+    """Insert MadGraph interface options before the first launch command."""
+    if not commands:
+        return text
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if LAUNCH.match(line):
+            return '\n'.join(lines[:index] + commands + lines[index:]) + '\n'
+    raise ValueError('run.mg5 has no launch command')
+
+
+def gridpack_creation_run(text):
+    """Turn a full-chain run.mg5 into a parton-level gridpack creation.
+
+    MadSpin/Pythia8/Delphes switches and cards are dropped: they run in the
+    event-production stage (MadGraph cannot create a gridpack with a MadSpin
+    card; gridrun decays events when the card is in the gridpack's Cards).
+    """
+    lines = [line for line in text.splitlines()
+             if not GRIDPACK_SWITCH.match(line) and not GRIDPACK_SHOWER_CARD.match(line)]
+    for index, line in enumerate(lines):
+        if LAUNCH.match(line):
+            lines.insert(index + 1, 'shower=OFF')
+            return '\n'.join(lines) + '\n'
+    raise ValueError('run.mg5 has no launch command')
+
+
+def prepare_gridpack_run_inputs(config, output_dir):
+    """Stage 2: copy the gridpack and shower cards; the worker runs gridrun."""
+    run_name = config['run']['name']
+    run_dir = Path(output_dir) / f'run_{run_name}'
+    (run_dir / 'cards').mkdir(parents=True)
+    shutil.copyfile(Path(config['run']['gridpack']), run_dir / 'gridpack.tar.gz')
+    cards = config.get('cards', {})
+    if 'madspin' in cards:
+        shutil.copyfile(Path(cards['madspin']), run_dir / 'cards' / 'madspin_card.dat')
+    if 'pythia' in cards:
+        shutil.copyfile(Path(cards['pythia']), run_dir / 'cards' / 'pythia8_card.dat')
+    if 'delphes' in cards:
+        shutil.copyfile(Path(cards['delphes']), run_dir / 'cards' / 'delphes_card.dat')
+    cores = resolve_cores(config, config['run']['mode'])
+    nb_core = 'MGPD_NB_CORE' if cores == 'slot' else (cores or '')
+    (run_dir / 'mgpd_mode').write_text('gridpack-run\n')
+    (run_dir / 'gridpack_run.cfg').write_text(
+        f"nevents={config['run'].get('nevents', 10_000)}\nnb_core={nb_core}\n")
+    return {run_name: str(run_dir)}
+
+
 def prepare_sample_inputs(config, output_dir):
     """Copy sample inputs and render unseeded MG commands; never run physics tools."""
     output_dir = Path(output_dir)
+
+    stage = gridpack_mode(config)
+    if stage == 'run':
+        return prepare_gridpack_run_inputs(config, output_dir)
+    cores = core_options(resolve_cores(config, config['run'].get('mode', 'local')))
 
     # Inputs
     run_name = config['run']['name']
@@ -100,6 +164,10 @@ def prepare_sample_inputs(config, output_dir):
             ]
 
             options += get_config_options(config)
+            if stage == 'create':
+                options.append('set gridpack True')
+                run_mg5_str = gridpack_creation_run(run_mg5_str)
+            run_mg5_str = insert_before_launch(run_mg5_str, cores + ([SAVE_CORE_OPTIONS] if cores else []))
 
             options_str = '\n'.join(options)
 
@@ -187,7 +255,9 @@ def prepare_sample_inputs(config, output_dir):
             process_str = config['process']
 
         config_options = get_config_options(config)
-        expert_options = get_expert_options(config)
+        mg_core_options = cores
+        if stage == 'create':
+            config_options.append('set gridpack True')
 
         if 'set run_card custom_fcts /local/user_cuts.f' in config_options:
             # copy user cut module to each run dir
@@ -209,11 +279,18 @@ def prepare_sample_inputs(config, output_dir):
                 'run_delphes': 'detector=Delphes' if run_delphes else '',
                 'cards': cards_str,
                 'options': '\n'.join(options),
-                'expert_options': '\n'.join(expert_options) if expert_options else ''
+                'core_options': '\n'.join(mg_core_options)
             }
 
             create_file_from_template('run.mg5', run_dir / 'run.mg5', replace_dict)
+            if mg_core_options:
+                text = (run_dir / 'run.mg5').read_text()
+                (run_dir / 'run.mg5').write_text(insert_before_launch(text, [SAVE_CORE_OPTIONS]))
 
+
+    if stage == 'create':
+        for directory in run_dirs.values():
+            (Path(directory) / 'mgpd_mode').write_text('gridpack-create\n')
 
     return {name: str(directory) for name, directory in run_dirs.items()}
 
@@ -233,8 +310,9 @@ def prepare_job_plan(config, output_dir, run_dirs, run_mode):
 
     for sample, directory in run_dirs.items():
         directory = Path(directory)
-        text = (directory / 'run.mg5').read_text()
-        if run_mode in RUN_MODE_CONDOR_ALIASES:
+        # A gridpack event production has no run.mg5: the seed is a gridrun argument.
+        text = (directory / 'run.mg5').read_text() if (directory / 'run.mg5').exists() else None
+        if run_mode in RUN_MODE_CONDOR_ALIASES and text is not None:
             (directory / 'run.mg5').write_text(render_seeded_run(text, 'XXXX'))
         for index in range(run_njobs):
             seed = next(seeds)
@@ -299,8 +377,25 @@ def prepare_wrappers(output_dir, local_dirs, run_mode, outputs=None):
             script_path.chmod(0o755)
 
 
-def prepare_condor_submission(config, output_dir, container_image_path, planned_jobs, production_id=None):
-    """Render the submit file; no scheduler access is performed here."""
+def condor_resources(cores):
+    """Submit-file lines and extra wrapper argument for the resolved cores.
+
+    'slot' passes the matched slot's CPU count ($$(Cpus), substituted by
+    HTCondor at match time) to the worker, which writes it into run.mg5.
+    """
+    if cores == 'slot':
+        return '# MadGraph uses every CPU of the matched slot: $$(Cpus) at match time', ' $$(Cpus)'
+    if type(cores) is int:
+        return f'request_cpus = {cores}', ''
+    return '', ''
+
+
+def prepare_condor_submission(config, output_dir, container_image_path, planned_jobs, production_id=None,
+                              resources=None):
+    """Render the submit file; no scheduler access is performed here.
+
+    resources is the saved execution['resources'] (None for older plans).
+    """
     output_dir = Path(output_dir)
     config_run = config['run']
     run_name = config_run['name']
@@ -326,7 +421,10 @@ def prepare_condor_submission(config, output_dir, container_image_path, planned_
     legacy = all('run_file' in job for job in planned_jobs)
     if not legacy and any('run_file' in job for job in planned_jobs):
         raise ValueError('Cannot mix legacy and numeric-seed Condor jobs')
-    job_replace_dict['arguments'] = '$(run_name) $(input_file) $(outputs) $(output_name) ' + ('$(seed_file)' if legacy else '$(seed)')
+    request, cores_argument = condor_resources((resources or {}).get('cores'))
+    job_replace_dict['resources'] = request
+    job_replace_dict['arguments'] = ('$(run_name) $(input_file) $(outputs) $(output_name) ' +
+                                     ('$(seed_file)' if legacy else '$(seed)') + cores_argument)
     job_replace_dict['transfer_inputs'] = '$(input_file),$(seed_file)' if legacy else '$(input_file)'
 
     # A single itemdata queue statement: HTCondor >= 25 rejects submit files
@@ -396,6 +494,8 @@ def _prepare_production(config, output, force=False):
         shutil.rmtree(output_dir)
     output_dir.mkdir()
 
+    cores = resolve_cores(config, run_mode)
+    stage = gridpack_mode(config)
     run_dirs = prepare_sample_inputs(config, output_dir)
     jobs, local_dirs = prepare_job_plan(config, output_dir, run_dirs, run_mode)
 
@@ -420,10 +520,21 @@ def _prepare_production(config, output, force=False):
     package_sample_inputs(output_dir, run_dirs, run_mode)
     prepare_wrappers(output_dir, local_dirs, run_mode, config['run'].get('outputs', ['lhe', 'lhco', 'log']))
 
+    execution = {}
+    if cores is not None:
+        execution['resources'] = {'cores': cores}
+    if stage == 'run':
+        gridpack = Path(config['run']['gridpack'])
+        execution['gridpack'] = {'stage': 'run', 'source': str(gridpack.absolute()),
+                                 'sha256': file_sha256(gridpack)}
+    elif stage == 'create':
+        execution['gridpack'] = {'stage': 'create'}
+
     submit_file = None
     if run_mode in RUN_MODE_CONDOR_ALIASES:
-        submit_file = prepare_condor_submission(config, output_dir, image, jobs, manifest['production_id'])
-    manifest['execution'] = {'submit_file': submit_file}
+        submit_file = prepare_condor_submission(config, output_dir, image, jobs, manifest['production_id'],
+                                                resources=execution.get('resources'))
+    manifest['execution'] = {'submit_file': submit_file, **execution}
     manifest['execution_input_sha256'] = {
         str(path.relative_to(output_dir)): file_sha256(path)
         for path in sorted(output_dir.rglob('*')) if path.is_file()

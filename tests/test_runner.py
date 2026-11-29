@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 SCRIPT = 'mgpd'
 from mgpd.cli import main
-from mgpd.config import get_expert_options, load_config, validate_config
+from mgpd.config import core_options, load_config, validate_config
 from mgpd.execution import execute_production, load_prepared_production
 from mgpd.models import MAX_SEED
 from mgpd.preparation import allocate_seeds, prepare_production, render_seeded_run
@@ -81,7 +81,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertIn('ERROR running MadGraph', result.stderr)
 
     def test_integer_core_count(self):
-        self.assertEqual(get_expert_options({'expert': {'ncores': 2}}), ['set nb_core 2'])
+        self.assertEqual(core_options(2), ['set run_mode 2', 'set nb_core 2'])
 
     def test_seed_allocation_is_unique_reproducible_and_bounded(self):
         self.assertEqual(allocate_seeds(30080, 3), [30080, 1, 2])
@@ -203,7 +203,7 @@ class RunnerTests(unittest.TestCase):
             config = self.config(root)
             config['run']['njobs'] = 2
             config['options'] = {'seed': 101}
-            config['expert'] = {'ncores': 'all'}
+            config['run']['cores'] = 2
             original = copy.deepcopy(config)
             cwd = Path.cwd()
             with patch.object(subprocess, 'run') as launch:

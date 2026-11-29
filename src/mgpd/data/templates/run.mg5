@@ -1,7 +1,7 @@
 # run.mg5
 
 # Config options
-${expert_options}
+${core_options}
 
 # Process
 ${process}

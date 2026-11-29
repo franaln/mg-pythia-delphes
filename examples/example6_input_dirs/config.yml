@@ -10,9 +10,6 @@ run:
 options:
   seed: 1001
   use_syst: false
-expert:
-  mode: single
-  ncores: 1
 input_dirs:
   electron: input_electron
   muon: input_muon

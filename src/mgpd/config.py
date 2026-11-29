@@ -41,20 +41,118 @@ def get_config_options(config):
     return config_options
 
 
-def get_expert_options(config):
-    config_options = []
-    if 'expert' in config:
-        opts = config['expert']
-        if 'mode' in opts:
-            if opts["mode"] == 'single':
-                config_options.append('set run_mode 0')
-            elif opts['mode'] == 'multi':
-                config_options.append('set run_mode 2')
-        if 'ncores' in opts:
-            ncores = 'None' if str(opts['ncores']).lower() == 'all' else opts['ncores']
-            config_options.append(f'set nb_core {ncores}')
+def reject_expert_options(config):
+    """The removed 'expert' block fails explicitly with its run.cores replacement."""
+    if 'expert' not in config:
+        return
+    expert = config['expert'] if isinstance(config['expert'], dict) else {}
+    ncores = expert.get('ncores')
+    if expert.get('mode') == 'multi' and type(ncores) is int and ncores > 1:
+        hint = f'use run.cores: {ncores}'
+    elif expert.get('mode') == 'multi' or str(ncores).lower() == 'all':
+        hint = "remove it to use every CPU of the Condor slot (run.cores: slot, the default)"
+    else:
+        hint = ('remove it to use every CPU of the Condor slot (the default), '
+                'or set run.cores: 1 to keep one core')
+    raise ValueError(f"The 'expert' block ({config['expert']!r}) is no longer supported: {hint}. "
+                     "Productions prepared earlier are not affected.")
 
-    return config_options
+
+MAX_CORES = 256
+CONDOR_MODES = ('condor', 'jupiter')
+GRIDPACK_OUTPUTS = ('gridpack', 'log')
+
+
+def gridpack_mode(config):
+    """Return None, 'create' or 'run' for the configured gridpack stage."""
+    value = config['run'].get('gridpack')
+    if value is None or value is False:
+        return None
+    return 'create' if value == 'create' else 'run'
+
+
+def resolve_cores(config, run_mode):
+    """Cores used by MadGraph in each job.
+
+    Returns None (keep the image default), an
+    integer (request that many CPUs and use them) or 'slot' (Condor only: use
+    every CPU of the matched slot, read from the machine ad at match time).
+    New Condor preparations default to 'slot': JUPITER slots are static, so a
+    job owns its whole slot regardless of request_cpus. Gridpack event
+    generation is single-core in MadGraph; there the cores only parallelize
+    the Pythia8 shower.
+    """
+    run = config['run']
+    if 'cores' in run:
+        cores = run['cores']
+    else:
+        cores = 'slot' if run_mode in CONDOR_MODES else None
+    if cores is None:
+        return None
+    if cores == 'slot':
+        if run_mode not in CONDOR_MODES:
+            raise ValueError("run.cores: slot is only available in Condor mode; use an integer locally")
+    elif type(cores) is not int or not 1 <= cores <= MAX_CORES:
+        raise ValueError(f"run.cores must be 'slot' or an integer from 1 to {MAX_CORES}")
+    return cores
+
+
+def core_options(cores):
+    """MadGraph interface options for resolved cores (see resolve_cores).
+
+    Multicore mode also covers one core: MadGraph cannot run loop-induced
+    processes in single-core mode and switches to run_mode 2 itself.
+    """
+    if cores is None:
+        return []
+    return ['set run_mode 2', 'set nb_core ' + ('MGPD_NB_CORE' if cores == 'slot' else str(cores))]
+
+
+def validate_gridpack(config, outputs):
+    """Check the two-stage gridpack options; returns the gridpack file, if any."""
+    run = config['run']
+    stage = gridpack_mode(config)
+    if stage is None:
+        if 'gridpack' in outputs:
+            raise ValueError('The gridpack output requires run.gridpack: create')
+        return None
+    if run.get('mode', 'local') not in CONDOR_MODES:
+        raise ValueError('run.gridpack is only supported in Condor mode')
+    if stage == 'create':
+        if run.get('njobs', 1) != 1:
+            raise ValueError('A gridpack is created by one job per sample: set run.njobs: 1')
+        if 'gridpack' not in outputs or set(outputs) - set(GRIDPACK_OUTPUTS):
+            raise ValueError('Gridpack creation outputs must include gridpack and may add log')
+        cards = config.get('cards', {})
+        # MadGraph 3.3/3.5 fail to write the gridpack when a MadSpin card is
+        # present (decay_events runs before any events exist).
+        if isinstance(cards, dict) and {'madspin', 'pythia', 'delphes'} & set(cards):
+            raise ValueError('MadSpin/Pythia8/Delphes cards belong to the gridpack event-production stage')
+        return None
+    value = run['gridpack']
+    if not isinstance(value, str) or not value.strip().endswith(('.tar.gz', '.tgz')):
+        raise ValueError("run.gridpack must be 'create' or the path of a gridpack .tar.gz file")
+    if 'gridpack' in outputs:
+        raise ValueError('Gridpack event production cannot return a gridpack output')
+    cards = config.get('cards', {})
+    if not isinstance(cards, dict):
+        raise ValueError('cards must be a mapping')
+    forbidden = [key for key in ('input_dir', 'input_dirs', 'input_files', 'process') if key in config]
+    forbidden += [f'cards.{key}' for key in cards if key not in ('madspin', 'pythia', 'delphes')]
+    if forbidden:
+        raise ValueError('The gridpack fixes the process and the run/param cards; '
+                         f'remove {", ".join(forbidden)} from the event-production configuration')
+    options = config.get('options', {})
+    if isinstance(options, dict) and set(options) - {'seed'}:
+        raise ValueError('Gridpack event production only accepts options.seed')
+    if any(x in outputs for x in ('root', 'lhco')) and 'delphes' not in cards:
+        raise ValueError('ROOT/LHCO output requires a Delphes card')
+    if 'delphes' in cards and 'pythia' not in cards:
+        raise ValueError('A Delphes card requires a Pythia8 card')
+    if 'hepmc' in outputs or 'hepmc0' in outputs:
+        if 'pythia' not in cards:
+            raise ValueError('HepMC output requires a Pythia8 card')
+    return value
 
 
 def validate_config(config, base_directory=None):
@@ -81,7 +179,7 @@ def validate_config(config, base_directory=None):
 
     outputs = run.get('outputs', ['lhe', 'lhco', 'log'])
     if not isinstance(outputs, list) or not outputs or any(
-        x not in ('lhe', 'lhco', 'root', 'hepmc', 'hepmc0', 'log', 'all') for x in outputs
+        x not in ('lhe', 'lhco', 'root', 'hepmc', 'hepmc0', 'log', 'all', 'gridpack') for x in outputs
     ):
         raise ValueError('run.outputs must be a nonempty list of supported outputs')
 
@@ -99,8 +197,14 @@ def validate_config(config, base_directory=None):
         samples = len(config['cards']['param'])
     if not 1 <= samples * run.get('njobs', 1) <= MAX_SEED:
         raise ValueError(f'Production must contain between 1 and {MAX_SEED} jobs')
+    reject_expert_options(config)
+    gridpack = validate_gridpack(config, outputs)
+    resolve_cores(config, run.get('mode', 'local'))
     paths = []
-    if 'input_dirs' in config:
+    if gridpack is not None:
+        paths.append(Path(gridpack))
+        paths.extend(Path(card) for card in config.get('cards', {}).values())
+    elif 'input_dirs' in config:
         if not isinstance(config['input_dirs'], dict) or not config['input_dirs']:
             raise ValueError('input_dirs must be a nonempty name-to-directory mapping')
         for name, directory in config['input_dirs'].items():

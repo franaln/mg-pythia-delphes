@@ -17,6 +17,3 @@ cards:
 options:
   seed: 1001
   use_syst: false
-expert:
-  mode: single
-  ncores: 1

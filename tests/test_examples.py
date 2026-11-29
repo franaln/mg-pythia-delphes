@@ -47,7 +47,11 @@ class ExampleTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 report = json.loads((output / 'report.json').read_text())
                 self.assertEqual(len(report['results']), len(driver.catalog()))
-                self.assertTrue(all(item['state'] == 'prepared' for item in report['results']))
+                # Condor-only examples (gridpacks) are reported as skipped elsewhere.
+                entries = {entry['name']: entry for entry in driver.catalog()}
+                for item in report['results']:
+                    expected = 'prepared' if mode in entries[item['example']].get('modes', [mode]) else 'skipped'
+                    self.assertEqual(item['state'], expected, item)
 
     def test_lhe_validation_detects_wrong_seeds_and_event_counts(self):
         data = b'<LesHouchesEvents>\n<header>\n1001 = iseed\n</header>\n<init>\n1 1 6500 6500 0 0 0 0 3 1\n1.25D+00 0.1 1 1\n</init>\n<event>\n</event>\n</LesHouchesEvents>\n'

@@ -119,6 +119,30 @@
       ],
       "jobs_per_sample": 2,
       "smoke": true
+    },
+    {
+      "name": "example12_gridpack_create",
+      "config": "example12_gridpack/create.yml",
+      "samples": [
+        "tt_gridpack"
+      ],
+      "jobs_per_sample": 1,
+      "smoke": false,
+      "modes": [
+        "condor"
+      ]
+    },
+    {
+      "name": "example12_gridpack_events",
+      "config": "example12_gridpack/events.yml",
+      "samples": [
+        "tt_events"
+      ],
+      "jobs_per_sample": 2,
+      "smoke": false,
+      "modes": [
+        "condor"
+      ]
     }
   ]
 }

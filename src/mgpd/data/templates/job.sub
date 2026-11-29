@@ -24,5 +24,6 @@ transfer_output_files = $$(output_name).tar.gz
 when_to_transfer_output = ON_EXIT
 
 ${requirements}
+${resources}
 
 ${jobs}

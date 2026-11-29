@@ -105,7 +105,8 @@ def inspect_outputs(files, job, **policy):
         'root': '_delphes_events.root',
         'hepmc': '_pythia8_events.hepmc.gz',
         'lhco': '_delphes_events.lhco',
-        'log': '_logs.tar'
+        'log': '_logs.tar',
+        'gridpack': '_gridpack.tar.gz'
     }
 
     for kind in job['outputs']:
@@ -143,6 +144,17 @@ def inspect_outputs(files, job, **policy):
             elif kind == 'log':
                 with tarfile.open(fileobj=source, mode='r:') as logs:
                     checks['log_files'] = len(logs.getmembers())
+
+            elif kind == 'gridpack':
+                # Stream the nested archive; never extract its member paths.
+                names = set()
+                with tarfile.open(fileobj=source, mode='r|gz') as gridpack:
+                    for member in gridpack:
+                        names.add(member.name.lstrip('./'))
+                missing = {'run.sh', 'madevent/bin/gridrun'} - names
+                if missing:
+                    raise ValueError(f'Not a MadGraph LO gridpack: missing {sorted(missing)}')
+                checks['gridpack_members'] = len(names)
 
             elif not source.read(1):
                 raise ValueError(f'Empty {kind} output')
@@ -247,7 +259,8 @@ def validate_production(output_dir, event_count='exact', require_positive_cross_
         'root': '_delphes_events.root',
         'hepmc': '_pythia8_events.hepmc.gz',
         'lhco': '_delphes_events.lhco',
-        'log': '_logs.tar'
+        'log': '_logs.tar',
+        'gridpack': '_gridpack.tar.gz'
     }
 
     for job in manifest['jobs']:

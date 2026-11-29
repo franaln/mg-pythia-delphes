@@ -19,6 +19,3 @@ options:
   seed: RANDOM
   use_syst: false
 
-expert:
-  mode: single
-  ncores: 1

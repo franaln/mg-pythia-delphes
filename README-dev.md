@@ -64,6 +64,31 @@ Local jobs retain their fully rendered `run.mg5`. Existing saved Condor plans
 and their recoveries retain their original wrapper and per-job command files;
 do not replace frozen files manually.
 
+With `run.cores: slot` (the Condor default), the shared `run.mg5` also contains `set nb_core MGPD_NB_CORE`. The
+submit file passes `$$(Cpus)` (the matched slot's CPU count) as a sixth wrapper
+argument, which the worker validates (1–256) and substitutes. An integer
+`run.cores` writes `request_cpus` and a literal `nb_core` instead. Every core
+setting is followed by `save options RUN/Cards/me5_configuration.txt run_mode
+nb_core` before `launch`: madevent builds its job pool from that file, read
+after the image's `input/mg5_configuration.txt` (`run_mode = 0`, `nb_core = 1`),
+and a session `set nb_core` alone does not resize the pool. The resolved
+value is frozen in `manifest.execution.resources`. Recoveries reuse it, and
+plans without it keep the previous submit-file layout. A configuration with the
+removed `expert` block fails validation with its replacement; saved manifests
+that contain it are never revalidated, so their execution and recovery work.
+
+Gridpack stages are selected by an `mgpd_mode` file in the sample archive.
+`gridpack-create` runs `run.mg5` (with `set gridpack True` and `shower=OFF`) and
+returns `RUN/run_01_gridpack.tar.gz` as the `gridpack` output. A `gridpack-run`
+archive holds `gridpack.tar.gz`, `cards/` and `gridpack_run.cfg` (events per job
+and `nb_core`), with no `run.mg5`. The worker runs `madevent/bin/gridrun NEVENTS
+SEED 1`, which also runs MadSpin when `Cards/madspin_card.dat` is present. It
+then runs `pythia8 --no_default` inside the gridpack (Delphes follows when its
+card is present) and renames native files to the sample name. The gridpack
+checksum is frozen in `manifest.execution.gridpack`. The example driver checks
+only the creation stage (`example12_gridpack_create`), because the event stage
+needs a real gridpack.
+
 These validate/prepare the examples in `examples/catalog.json`, checking job and
 sample counts, seeds, frozen files, archives and Bash syntax. They do not launch
 containers or contact Condor. Add new examples to the catalog. `--events` changes

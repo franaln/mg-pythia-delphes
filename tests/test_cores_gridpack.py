@@ -1,0 +1,408 @@
+"""Multicore jobs and two-stage gridpack productions, without physics software."""
+import gzip
+import io
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from mgpd.config import core_options, resolve_cores, validate_config
+from mgpd.preparation import prepare_condor_submission, prepare_production
+from mgpd.recovery import prepare_recovery
+from mgpd.results import inspect_outputs
+from mgpd.storage import plan_sha256, write_manifest
+from mgpd.templates import load_template
+from mgpd import recovery as recovery_module
+
+from image_fixtures import installed_image
+
+
+def archive_members(path):
+    with tarfile.open(path) as archive:
+        return {Path(name).as_posix().lstrip('./'): archive for name in archive.getnames()}
+
+
+def read_member(path, name):
+    with tarfile.open(path) as archive:
+        return archive.extractfile('./' + name).read().decode()
+
+
+def fake_gridpack(path, members=('run.sh', 'madevent/bin/gridrun')):
+    with tarfile.open(path, 'w:gz') as archive:
+        for name in members:
+            data = b'#!/bin/bash\n'
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(data))
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        installed_image(self)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / 'run_card.dat').write_text('')
+
+    def config(self, **run):
+        config = {'run': {'name': 'sample', 'mode': 'condor', 'image': 'mg-pythia-delphes-latest',
+                          'njobs': 2, 'nevents': 10, 'outputs': ['lhe'], **run},
+                  'process': 'generate p p > e+ e-', 'cards': {'run': str(self.root / 'run_card.dat')},
+                  'options': {'seed': 101}}
+        return config
+
+    def prepare(self, config, name='production'):
+        with redirect_stdout(io.StringIO()):
+            return prepare_production(config, self.root / name)
+
+
+class CoresTests(Fixture):
+    def test_condor_default_uses_every_cpu_of_the_matched_slot(self):
+        production = self.prepare(self.config())
+        directory = Path(production.output_dir)
+        submit = (directory / production.submit_file).read_text()
+        self.assertIn('$(seed) $$(Cpus)\n', submit)
+        self.assertNotIn('request_cpus', submit)
+        run_mg5 = read_member(directory / 'run_sample.tar.gz', 'run.mg5')
+        # Interface options must precede the process and launch.
+        self.assertLess(run_mg5.index('set run_mode 2\nset nb_core MGPD_NB_CORE\n'), run_mg5.index('output RUN'))
+        # The values only reach madevent's job pool through the process configuration.
+        self.assertIn('output RUN\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN', run_mg5)
+        self.assertEqual(production.manifest['execution']['resources'], {'cores': 'slot'})
+
+    def test_integer_cores_request_and_use_that_many_cpus(self):
+        production = self.prepare(self.config(cores=3))
+        directory = Path(production.output_dir)
+        submit = (directory / production.submit_file).read_text()
+        self.assertIn('\nrequest_cpus = 3\n', submit)
+        self.assertNotIn('$$(Cpus)', submit)
+        self.assertIn('set nb_core 3\n', read_member(directory / 'run_sample.tar.gz', 'run.mg5'))
+
+    def test_removed_expert_block_fails_with_its_replacement(self):
+        cases = [({'mode': 'single', 'ncores': 1}, 'run.cores: 1'),
+                 ({'mode': 'multi', 'ncores': 4}, 'run.cores: 4'),
+                 ({'mode': 'multi'}, 'run.cores: slot'),
+                 ({'ncores': 'all'}, 'run.cores: slot'),
+                 ({}, 'no longer supported')]
+        for expert, hint in cases:
+            with self.subTest(expert=expert):
+                config = self.config()
+                config['expert'] = expert
+                with self.assertRaisesRegex(ValueError, "'expert' block") as raised:
+                    self.prepare(config, 'rejected')
+                self.assertIn(hint, str(raised.exception))
+                self.assertFalse((self.root / 'rejected').exists())
+
+    def test_local_modes_keep_image_default_and_reject_slot(self):
+        for mode in ('local-apptainer', 'local-docker'):
+            with self.subTest(mode=mode):
+                self.assertIsNone(resolve_cores(self.config(mode=mode), mode))
+                self.assertEqual(resolve_cores(self.config(mode=mode, cores=4), mode), 4)
+                with self.assertRaisesRegex(ValueError, 'Condor'):
+                    validate_config(self.config(mode=mode, cores='slot'))
+        for value in (0, -1, 257, '4', 2.0, True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_config(self.config(cores=value))
+        self.assertEqual(core_options(None), [])
+
+    def test_local_integer_cores_reach_the_rendered_run(self):
+        production = self.prepare(self.config(mode='local-apptainer', cores=2, njobs=1))
+        job = production.manifest['jobs'][0]
+        self.assertIn('set nb_core 2\n', (Path(production.output_dir) / job['run_file']).read_text())
+
+    def test_input_directory_options_are_inserted_before_launch(self):
+        source = self.root / 'input'
+        source.mkdir()
+        (source / 'run.mg5').write_text('import model sm\ngenerate p p > e+ e-\noutput RUN\nlaunch RUN\n'
+                                        'shower=Pythia8\nrun_card.dat\ndone\n')
+        config = self.config()
+        del config['process'], config['cards']
+        config['input_dir'] = str(source)
+        production = self.prepare(config)
+        run_mg5 = read_member(Path(production.output_dir) / 'run_sample.tar.gz', 'run.mg5')
+        self.assertIn('output RUN\nset run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN\nshower=Pythia8\n', run_mg5)
+        (source / 'run.mg5').write_text('generate p p > e+ e-\ndone\n')
+        with self.assertRaisesRegex(ValueError, 'launch'):
+            self.prepare(config, 'without-launch')
+
+    def test_submission_without_saved_resources_matches_previous_layout(self):
+        jobs = [{'job_id': 'sample_00000', 'sample': 'sample', 'seed': 7, 'outputs': ['lhe']}]
+        with redirect_stdout(io.StringIO()):
+            name = prepare_condor_submission(self.config(), self.root, 'image.sif', jobs, 'id')
+        submit = (self.root / name).read_text()
+        self.assertIn('arguments  = $(run_name) $(input_file) $(outputs) $(output_name) $(seed)\n', submit)
+        self.assertNotIn('request_cpus', submit)
+        self.assertNotIn('Cpus', submit)
+
+    def test_recovery_keeps_the_parent_resources(self):
+        production = self.prepare(self.config(cores=2))
+        manifest = production.manifest
+        manifest.update(execution_attempt={'started_at': 'test'}, state='submitted',
+                        submission={'jobs': [{'job_id': job['job_id'], 'scheduler_id': f'9.{index}'}
+                                             for index, job in enumerate(manifest['jobs'])]})
+        # A plan prepared before 'expert' was removed keeps it in its saved
+        # configuration; execution and recovery never revalidate that YAML.
+        manifest['config']['expert'] = {'mode': 'single', 'ncores': 1}
+        manifest['plan_sha256'] = plan_sha256(manifest)
+        write_manifest(production.output_dir, manifest)
+        for index in range(2):
+            Path(production.output_dir, f'job_sample_9_{index}.log').write_text('Normal termination (return value 1)\n')
+        status = {'jobs': [{'job_id': job['job_id'], 'state': 'failed', 'source': 'history'}
+                           for job in manifest['jobs']],
+                  'query_errors': [], 'identity_checks_enabled': True}
+        with patch.object(recovery_module, 'production_status', return_value=status), \
+             redirect_stdout(io.StringIO()):
+            child = prepare_recovery(production.output_dir, self.root / 'retry', job_ids=['sample_00001'])
+        self.assertEqual(child.manifest['execution']['resources'], {'cores': 2})
+        self.assertIn('request_cpus = 2', Path(child.output_dir, child.submit_file).read_text())
+        self.assertEqual(child.manifest['config']['expert'], {'mode': 'single', 'ncores': 1})
+
+
+class WorkerCoresTests(unittest.TestCase):
+    def run_worker(self, root, text, cpus):
+        (root / 'run.mg5').write_text(text)
+        with tarfile.open(root / 'inputs.tar.gz', 'w:gz') as archive:
+            archive.add(root / 'run.mg5', arcname='run.mg5')
+        executable = root / 'mg5_aMC'
+        executable.write_text('#!/bin/bash\ncat run.mg5 > actual.mg5\n'
+                              'mkdir -p RUN/Events/run_01\ntouch RUN/Events/run_01/unweighted_events.lhe.gz\n')
+        executable.chmod(0o755)
+        (root / 'worker.sh').write_text(load_template('run_mgpd_condor.sh'))
+        env = dict(os.environ, MG_DIR='/unused', PATH=str(root) + ':' + os.environ['PATH'])
+        arguments = ['bash', 'worker.sh', 'sample', 'inputs.tar.gz', 'lhe', 'output', '17']
+        return subprocess.run(arguments + ([cpus] if cpus is not None else []), cwd=root, env=env,
+                              capture_output=True, text=True)
+
+    def test_slot_cpus_replace_the_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.run_worker(root, 'set run_mode 2\nset nb_core MGPD_NB_CORE\nset iseed = XXXX\ndone\n', '4')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'actual.mg5').read_text(),
+                             'set run_mode 2\nset nb_core 4\nset iseed = 17\ndone\n')
+
+    def test_inputs_without_marker_ignore_the_extra_argument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.run_worker(root, 'set iseed = XXXX\ndone\n', '4')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'actual.mg5').read_text(), 'set iseed = 17\ndone\n')
+
+    def test_invalid_cpus_or_marker_fail_before_madgraph(self):
+        marker = 'set nb_core MGPD_NB_CORE\nset iseed = XXXX\ndone\n'
+        cases = [(marker, cpus) for cpus in (None, '', '0', '257', '2x', '$(Cpus)')]
+        cases.append(('set nb_core MGPD_NB_CORE\nset nb_core MGPD_NB_CORE\nset iseed = XXXX\ndone\n', '2'))
+        for text, cpus in cases:
+            with self.subTest(text=text, cpus=cpus), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = self.run_worker(root, text, cpus)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('ERROR:', result.stderr)
+                self.assertFalse((root / 'actual.mg5').exists())
+
+
+class GridpackTests(Fixture):
+    def gridpack_config(self, **run):
+        fake_gridpack(self.root / 'gridpack.tar.gz')
+        for card in ('madspin', 'pythia', 'delphes'):
+            (self.root / f'{card}.dat').write_text(f'{card} card\n')
+        return {'run': {'name': 'events', 'mode': 'condor', 'image': 'mg-pythia-delphes-latest', 'njobs': 3,
+                        'nevents': 25, 'gridpack': str(self.root / 'gridpack.tar.gz'),
+                        'outputs': ['lhe', 'root', 'log'], **run},
+                'cards': {card: str(self.root / f'{card}.dat') for card in ('madspin', 'pythia', 'delphes')},
+                'options': {'seed': 30079}}
+
+    def test_creation_is_one_parton_level_job_with_gridpack_output(self):
+        config = self.config(njobs=1, gridpack='create', outputs=['gridpack', 'log'])
+        production = self.prepare(config)
+        directory = Path(production.output_dir)
+        run_mg5 = read_member(directory / 'run_sample.tar.gz', 'run.mg5')
+        self.assertIn('set gridpack True\n', run_mg5)
+        self.assertIn('shower=OFF', run_mg5)
+        self.assertNotIn('madspin', run_mg5)
+        self.assertEqual(read_member(directory / 'run_sample.tar.gz', 'mgpd_mode'), 'gridpack-create\n')
+        self.assertEqual(production.manifest['execution']['gridpack'], {'stage': 'create'})
+        self.assertEqual(production.manifest['jobs'][0]['outputs'], ['gridpack', 'log'])
+
+    def test_creation_from_input_directory_drops_decay_shower_and_detector(self):
+        source = self.root / 'input'
+        source.mkdir()
+        (source / 'run.mg5').write_text('import model loop_sm\ngenerate g g > h h [noborn=QCD]\noutput RUN\n'
+                                        'launch RUN\nmadspin=ON\nshower=Pythia8\ndetector=Delphes\n'
+                                        'run_card.dat\nmadspin_card.dat\npythia8_card.dat\n'
+                                        'delphes_card_ATLAS.dat\ndone\n')
+        config = self.config(njobs=1, gridpack='create', outputs=['gridpack'])
+        del config['process'], config['cards']
+        config['input_dir'] = str(source)
+        run_mg5 = read_member(Path(self.prepare(config).output_dir) / 'run_sample.tar.gz', 'run.mg5')
+        self.assertIn('set run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN\nshower=OFF\nrun_card.dat\n', run_mg5)
+        for text in ('madspin', 'Pythia8', 'pythia8_card', 'Delphes', 'delphes_card'):
+            self.assertNotIn(text, run_mg5)
+        self.assertIn('set gridpack True', run_mg5)
+
+    def test_invalid_creation_settings_are_rejected(self):
+        (self.root / 'card.dat').write_text('')
+        cases = [self.config(gridpack='create', outputs=['gridpack']),               # several jobs
+                 self.config(njobs=1, gridpack='create', outputs=['lhe']),
+                 self.config(njobs=1, gridpack='create', outputs=['gridpack', 'root']),
+                 self.config(njobs=1, gridpack='create', outputs=['gridpack'], mode='local-apptainer'),
+                 self.config(njobs=1, outputs=['gridpack'])]
+        madspin = self.config(njobs=1, gridpack='create', outputs=['gridpack'])
+        madspin['cards']['madspin'] = str(self.root / 'card.dat')
+        cases.append(madspin)
+        for config in cases:
+            with self.subTest(run=config['run'], cards=config['cards']), self.assertRaises(ValueError):
+                validate_config(config)
+
+    def test_event_production_freezes_gridpack_cards_and_seeds(self):
+        config = self.gridpack_config()
+        production = self.prepare(config)
+        directory = Path(production.output_dir)
+        archive = directory / 'run_events.tar.gz'
+        with tarfile.open(archive) as source:
+            names = {name.lstrip('./') for name in source.getnames()} - {''}
+        self.assertEqual(names, {'gridpack.tar.gz', 'mgpd_mode', 'gridpack_run.cfg', 'cards',
+                                 'cards/madspin_card.dat', 'cards/pythia8_card.dat', 'cards/delphes_card.dat'})
+        self.assertEqual(read_member(archive, 'gridpack_run.cfg'), 'nevents=25\nnb_core=MGPD_NB_CORE\n')
+        self.assertEqual([job['seed'] for job in production.manifest['jobs']], [30079, 30080, 1])
+        frozen = production.manifest['execution']['gridpack']
+        self.assertEqual(frozen['stage'], 'run')
+        self.assertEqual(len(frozen['sha256']), 64)
+        self.assertIn('$(seed) $$(Cpus)', (directory / production.submit_file).read_text())
+        config['run']['cores'] = 1
+        production = self.prepare(config, 'one-core')
+        self.assertEqual(read_member(Path(production.output_dir) / 'run_events.tar.gz', 'gridpack_run.cfg'),
+                         'nevents=25\nnb_core=1\n')
+
+    def test_project_gridpack_path_is_relative_to_the_configuration(self):
+        import yaml
+        from mgpd.projects import load_project_config
+        config = self.gridpack_config()
+        config['run']['gridpack'] = 'gridpack.tar.gz'
+        config['cards'] = {key: Path(value).name for key, value in config['cards'].items()}
+        (self.root / 'events.yml').write_text(yaml.safe_dump(config))
+        cwd = Path.cwd()
+        try:
+            os.chdir('/')
+            loaded = load_project_config(self.root / 'events.yml')
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(loaded['run']['gridpack'], str((self.root / 'gridpack.tar.gz').resolve()))
+
+    def test_event_production_rejects_settings_fixed_by_the_gridpack(self):
+        changes = [('process', 'generate p p > e+ e-'), ('input_dir', 'x'),
+                   ('cards.run', 'run_card.dat'), ('cards.param', 'param_card.dat'),
+                   ('options.ecm', 13000), ('run.outputs', ['gridpack']), ('run.mode', 'local-apptainer'),
+                   ('run.gridpack', 'gridpack.lhe')]
+        for key, value in changes:
+            with self.subTest(key=key):
+                config = self.gridpack_config()
+                section, _, name = key.rpartition('.')
+                (config[section] if section else config)[name or key] = value
+                with self.assertRaises(ValueError):
+                    validate_config(config)
+        config = self.gridpack_config(outputs=['root'])
+        del config['cards']['delphes']
+        with self.assertRaisesRegex(ValueError, 'Delphes'):
+            validate_config(config)
+
+    def test_gridpack_output_validation(self):
+        good = self.root / 'good.tar.gz'
+        bad = self.root / 'bad.tar.gz'
+        fake_gridpack(good)
+        fake_gridpack(bad, ('run.sh',))
+        job = {'outputs': ['gridpack'], 'nevents': 1, 'seed': 1}
+        files = {'output_gridpack.tar.gz': lambda: good.open('rb')}
+        self.assertEqual(inspect_outputs(files, job), {'gridpack_members': 2})
+        with self.assertRaisesRegex(ValueError, 'gridrun'):
+            inspect_outputs({'output_gridpack.tar.gz': lambda: bad.open('rb')}, job)
+
+
+class GridpackWorkerTests(unittest.TestCase):
+    """The real wrapper with fake gridrun/madevent executables."""
+
+    def worker(self, root, decayed, cfg='nevents=25\nnb_core=MGPD_NB_CORE\n', cpus='3'):
+        gridpack = root / 'gp'
+        bin_dir = gridpack / 'madevent' / 'bin'
+        (gridpack / 'madevent' / 'Cards').mkdir(parents=True)
+        bin_dir.mkdir(parents=True)
+        (gridpack / 'madevent' / 'Cards' / 'me5_configuration.txt').write_text('run_mode = 0\n')
+        (gridpack / 'madevent' / 'Cards' / 'delphes_card.dat').write_text('stale card from stage 1\n')
+        decay = ('mkdir -p "$d"_decayed_1\n'
+                 'echo decayed | gzip > "$d"_decayed_1/unweighted_events.lhe.gz\n') if decayed else ''
+        (bin_dir / 'gridrun').write_text(
+            '#!/bin/bash\necho "$@" > ../gridrun.args\n'
+            'd=madevent/Events/GridRun_$2\nmkdir -p "$d"\n'
+            'echo parton | gzip > "$d"/unweighted_events.lhe.gz\n' + decay)
+        (bin_dir / 'madevent').write_text(
+            '#!/bin/bash\ncp "$1" ../../shower.seen\nrun=$(awk \'{print $3}\' "$1")\n'
+            'cp Cards/me5_configuration.txt ../../me5.seen\nls Cards > ../../cards.seen\n'
+            'echo root > Events/$run/tag_1_delphes_events.root\n'
+            'echo hepmc | gzip > Events/$run/tag_1_pythia8_events.hepmc.gz\n'
+            'echo banner > Events/$run/${run}_tag_1_banner.txt\n')
+        for path in bin_dir.iterdir():
+            path.chmod(0o755)
+        inputs = root / 'inputs'
+        (inputs / 'cards').mkdir(parents=True)
+        with tarfile.open(inputs / 'gridpack.tar.gz', 'w:gz') as archive:
+            archive.add(gridpack, arcname='.')
+        (inputs / 'cards' / 'pythia8_card.dat').write_text('pythia\n')
+        (inputs / 'cards' / 'madspin_card.dat').write_text('madspin\n')
+        (inputs / 'mgpd_mode').write_text('gridpack-run\n')
+        (inputs / 'gridpack_run.cfg').write_text(cfg)
+        work = root / 'work'
+        work.mkdir()
+        with tarfile.open(work / 'run_events.tar.gz', 'w:gz') as archive:
+            archive.add(inputs, arcname='.')
+        (work / 'worker.sh').write_text(load_template('run_mgpd_condor.sh'))
+        tools = root / 'tools'
+        tools.mkdir()
+        (tools / 'root2lhco').write_text('#!/bin/bash\necho lhco > "$2"\n')
+        (tools / 'root2lhco').chmod(0o755)
+        env = dict(os.environ, MG_DIR='/unused', PATH=str(tools) + ':' + os.environ['PATH'])
+        result = subprocess.run(['bash', 'worker.sh', 'events', 'run_events.tar.gz', 'lhe,root,lhco,hepmc,log',
+                                 'output_events_5_0', '321', cpus], cwd=work, env=env,
+                                capture_output=True, text=True)
+        return result, work
+
+    def test_generates_showers_and_returns_sample_named_outputs(self):
+        for decayed in (False, True):
+            with self.subTest(decayed=decayed), tempfile.TemporaryDirectory() as tmp:
+                result, work = self.worker(Path(tmp), decayed)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((work / 'gridrun.args').read_text(), '25 321 1\n')
+                run = 'GridRun_321' + ('_decayed_1' if decayed else '')
+                self.assertEqual((work / 'shower.seen').read_text(), f'pythia8 --no_default {run}\n')
+                self.assertTrue((work / 'me5.seen').read_text().endswith('\nrun_mode = 2\nnb_core = 3\n'))
+                # Stage-2 cards replace the gridpack's; an absent Delphes card is removed.
+                self.assertEqual((work / 'cards.seen').read_text().split(),
+                                 ['madspin_card.dat', 'me5_configuration.txt', 'pythia8_card.dat'])
+                with tarfile.open(work / 'output_events_5_0.tar.gz') as archive:
+                    names = set(archive.getnames())
+                    expected = {'output_events_5_0_unweighted_events.lhe.gz', 'output_events_5_0_delphes_events.root',
+                                'output_events_5_0_delphes_events.lhco', 'output_events_5_0_pythia8_events.hepmc.gz',
+                                'output_events_5_0_logs.tar'}
+                    if decayed:
+                        expected.add('output_events_5_0_unweighted_events_before_decay.lhe.gz')
+                    self.assertEqual(names, expected)
+                    lhe = archive.extractfile('output_events_5_0_unweighted_events.lhe.gz').read()
+                    self.assertEqual(gzip.decompress(lhe), b'decayed\n' if decayed else b'parton\n')
+
+    def test_malformed_run_configuration_fails_before_generation(self):
+        cases = [('nevents=0\nnb_core=\n', '2'), ('nevents=25\n', '2'), ('nevents=25\nnb_core=x\n', '2'),
+                 ('nevents=25\nnb_core=MGPD_NB_CORE\n', '0')]
+        for cfg, cpus in cases:
+            with self.subTest(cfg=cfg, cpus=cpus), tempfile.TemporaryDirectory() as tmp:
+                result, work = self.worker(Path(tmp), False, cfg, cpus)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('ERROR:', result.stderr)
+                self.assertFalse((work / 'gridpack').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
