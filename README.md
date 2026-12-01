@@ -265,7 +265,22 @@ mgpd validate-results production --json > results.json
 ```
 
 Run status queries from the submission host with the same user account.
-`completed` describes job execution; validate results separately. Result states
+`completed` describes job execution; validate results separately.
+
+`mgpd status production --stages` also estimates where each running Condor job
+is, from the last 16 KiB of its stdout (`condor_tail`): `preparation`,
+`madgraph_setup`, `survey`, `event_generation`, `gridpack_creation`, `madspin`,
+`pythia8`, `delphes`, `outputs` or `finished`, with MadGraph or Pythia8 job
+progress when printed, and the last `ERROR` lines of the log:
+
+```text
+  test_gg_hhj_00000 [136.0]: running (stage: event_generation, jobs 15 done/4 running/4 idle [26h 16m], estimated)
+```
+
+The stage is an estimate and `unknown` when the tail has no recognizable line;
+the scheduler state stays authoritative, and a failed `condor_tail` changes
+neither the state nor the exit code. At most 50 running jobs are inspected per
+call. Result states
 are `valid`, `incomplete`, `invalid`, or `unavailable` when a required dependency
 is missing. Cross sections from repeated jobs are not added together.
 

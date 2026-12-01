@@ -202,9 +202,9 @@ def create_server(workspace, timeout=120, allow_prepare=False, allow_execute=Fal
         return await call('inspect_production', path=path, limit=limit)
 
     @server.tool(annotations=annotations, structured_output=False)
-    async def production_status(path: str, limit: Limit = 100) -> CallToolResult:
-        """Read local recorded state or Condor queue/history. Query errors remain errors; unknown is never success."""
-        return await call('production_status', path=path, limit=limit)
+    async def production_status(path: str, limit: Limit = 100, stages: bool = False) -> CallToolResult:
+        """Read local recorded state or Condor queue/history. Query errors remain errors; unknown is never success. stages=true adds an estimated stage for running Condor jobs from the end of their stdout (condor_tail, bounded); the scheduler state stays authoritative."""
+        return await call('production_status', path=path, limit=limit, stages=stages)
 
     @server.tool(annotations=annotations, structured_output=False)
     async def validate_results(path: str, event_count: Policy = 'exact',

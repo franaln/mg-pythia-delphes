@@ -204,6 +204,40 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                                                'validate_results', 'plan_recovery'})
         self.assertEqual(self.snapshot(), before)
 
+    async def test_running_job_stages_are_opt_in_estimates(self):
+        tools = self.root / 'tools'; tools.mkdir()
+        manifest = self.production.manifest
+        manifest['mode'] = 'condor'; manifest['state'] = 'submitted'
+        manifest['submission'] = {'identity_tagged': True, 'jobs': [
+            {'job_id': job['job_id'], 'scheduler_id': f'123.{index}'}
+            for index, job in enumerate(manifest['jobs'])]}
+        write_manifest(self.production.output_dir, manifest)
+        ads = [{'ClusterId': 123, 'ProcId': index, 'JobStatus': 2, 'MGProductionId': manifest['production_id'],
+                'MGJobId': job['job_id']} for index, job in enumerate(manifest['jobs'])]
+        scripts = {'condor_q': f"#!/bin/sh\necho '{json.dumps(ads)}'\n",
+                   'condor_history': "#!/bin/sh\necho '[]'\n",
+                   'condor_tail': f'#!/bin/sh\necho "$3" >> {self.root}/tailed\n'
+                                  'printf "> Runnning MG+Pythia+Delphes\\nINFO: Running Delphes\\n"\n'}
+        for name, text in scripts.items():
+            tool = tools / name
+            tool.write_text(text); tool.chmod(0o755)
+        before = self.snapshot()
+        env = {'PATH': str(tools) + os.pathsep + os.environ['PATH']}
+        async with self.client(env=env) as client:
+            plain = await client.call_tool('production_status', {'path': 'production'})
+            self.assertFalse(plain.is_error, plain)
+            self.assertFalse((self.root / 'tailed').exists())
+            result = await client.call_tool('production_status', {'path': 'production', 'stages': True})
+            self.assertFalse(result.is_error, result)
+            data = result.structured_content['data']
+            self.assertEqual({job['stage']['stage'] for job in data['jobs']}, {'delphes'})
+            self.assertEqual(data['stages']['checked'], len(manifest['jobs']))
+            self.assertEqual(data['counts'], {'running': len(manifest['jobs'])})
+        self.assertEqual((self.root / 'tailed').read_text().split(),
+                         [f'123.{index}' for index in range(len(manifest['jobs']))])
+        tailed = self.root / 'tailed'; tailed.unlink()
+        self.assertEqual(self.snapshot(), before)
+
     async def test_scheduler_query_error_is_not_success_and_timeout_is_bounded(self):
         tools = self.root / 'tools'; tools.mkdir()
         for name in ('condor_q', 'condor_history'):

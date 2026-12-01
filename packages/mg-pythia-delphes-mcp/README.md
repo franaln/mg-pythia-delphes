@@ -220,6 +220,10 @@ in your own words; tool names are included to make the steps explicit.
    The assistant uses `operation_status`, `production_status` and
    `validate_results`. `submitted` means accepted by Condor; result validation
    determines whether the outputs are usable. Ask again later if jobs are running.
+   To ask where running jobs are, `production_status` takes `stages: true`: each
+   running Condor job gets an estimated stage (for example `event_generation`
+   with MadGraph job progress, `pythia8`, `delphes`) from the end of its stdout.
+   The scheduler state remains authoritative.
 
 4. **Review the merge.** Once results are valid, ask:
 

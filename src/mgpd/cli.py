@@ -23,6 +23,18 @@ from .analysis import plan_analysis, run_analysis, render_analysis, analysis_exa
 
 RUN_MODES = ['local', 'local-docker', 'local-apptainer', 'condor', 'jupiter']
 
+
+def describe_stage(stage):
+    """One-line estimated stage for text status output."""
+    if stage['stage'] == 'unknown':
+        return 'stage unknown: ' + (stage.get('error') or stage.get('reason') or 'no signal')
+    text = 'stage: ' + stage['stage'] + (' finished' if stage.get('step_finished') else '')
+    progress = stage.get('progress')
+    if progress:
+        text += (f", jobs {progress['completed']} done/{progress['running']} running/"
+                 f"{progress['idle']} idle [{progress['time']}]")
+    return text + ', estimated'
+
 PROJECT_TEMPLATES = {
     'proc': 'Inline single process',
     # 'dir': 'Input directory with cards, process and run.mg5',
@@ -86,6 +98,8 @@ def _parser():
     status = commands.add_parser('status', aliases=['st'], help='Read execution state from local records or Condor')
     status.add_argument('directory')
     status.add_argument('--json', action='store_true', dest='json_output')
+    status.add_argument('--stages', action='store_true',
+                        help='Estimate the stage of running Condor jobs from the end of their stdout (condor_tail)')
 
     # Validate project configuration
     config = commands.add_parser('validate-config', help='Check a project YAML and its input files without writing')
@@ -384,16 +398,21 @@ def main(argv=None):
             return 0
 
         if args.command == 'status':
-            status = production_status(args.directory)
+            status = production_status(args.directory, stages=args.stages)
             if args.json_output:
                 print(json.dumps(status, indent=2, sort_keys=True))
             else:
                 print(f"Production: {status['state']} (recorded: {status['recorded_state']})")
                 for job in status['jobs']:
                     print(f"  {job['job_id']} [{job['scheduler_id'] or '-'}]: {job['state']}"
-                          + (f" — {job['HoldReason']}" if job.get('HoldReason') else ''))
+                          + (f" — {job['HoldReason']}" if job.get('HoldReason') else '')
+                          + (f" ({describe_stage(job['stage'])})" if 'stage' in job else ''))
+                    for line in job.get('stage', {}).get('error_lines', []):
+                        print(f'      error in log: {line}')
                 if status.get('note'):
                     print(status['note'])
+                if 'stages' in status:
+                    print(f"Stages: {status['stages']['note']}")
                 for error in status['query_errors']:
                     print(f"Query error ({error['command']}): {error['error']}", file=sys.stderr)
             return int(bool(status['query_errors']))

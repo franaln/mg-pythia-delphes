@@ -132,7 +132,10 @@ def dispatch(request):
             data['integrity_checked'] = True
             data['samples'] = sorted({job['sample'] for job in manifest['jobs']})
         elif operation == 'production_status':
-            data = mgpd.production_status(path)
+            stages = request.get('stages', False)
+            if type(stages) is not bool:
+                raise ValueError('stages must be a boolean')
+            data = mgpd.production_status(path, stages=stages)
         else:
             policy = {'event_count': request.get('event_count', 'exact'),
                       'require_positive_cross_section': request.get('require_positive_cross_section', True),

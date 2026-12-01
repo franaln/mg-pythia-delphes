@@ -101,8 +101,49 @@ def condor_ad_status(ad):
     return states.get(status, 'unknown')
 
 
-def production_status(output_dir, timeout=30):
-    """Read-only scheduler snapshot; never submit, reset attempts or validate physics."""
+STAGE_LIMIT = 50
+STAGE_MAXBYTES = 16384
+STAGE_TIMEOUT = 10
+STAGE_BUDGET = 60
+
+
+def add_job_stages(result, limit=STAGE_LIMIT, maxbytes=STAGE_MAXBYTES, timeout=STAGE_TIMEOUT,
+                   budget=STAGE_BUDGET):
+    """Estimate stages of running jobs from their stdout tails; scheduler state is unchanged.
+
+    Only queued, running jobs whose production identity was checked are
+    inspected, at most ``limit`` jobs and ``budget`` seconds per request.
+    Tail failures leave the stage unknown and never affect state or recovery.
+    """
+    from time import monotonic
+    from .stages import job_stage
+    started = monotonic()
+    checked = skipped = 0
+    for item in result['jobs']:
+        if item['state'] != 'running' or item.get('source') != 'queue' or 'reason' in item:
+            continue
+        if not result.get('identity_checks_enabled'):
+            item['stage'] = {'stage': 'unknown', 'estimated': True,
+                             'reason': 'Legacy submission without identity tags; not inspected'}
+            skipped += 1
+        elif checked >= limit or monotonic() - started > budget:
+            item['stage'] = {'stage': 'unknown', 'estimated': True,
+                             'reason': 'Not inspected: per-request job or time limit reached'}
+            skipped += 1
+        else:
+            item['stage'] = job_stage(item['scheduler_id'], maxbytes, timeout)
+            checked += 1
+    result['stages'] = {'checked': checked, 'skipped': skipped, 'limit': limit, 'maxbytes': maxbytes,
+                        'source': 'condor_tail (stdout)',
+                        'note': 'Estimated from the end of each running job\'s stdout; the scheduler state is authoritative.'}
+    return result
+
+
+def production_status(output_dir, timeout=30, stages=False):
+    """Read-only scheduler snapshot; never submit, reset attempts or validate physics.
+
+    ``stages=True`` adds an estimated stage for running Condor jobs (see add_job_stages).
+    """
 
     manifest = read_production_manifest(output_dir)
     result = {
@@ -115,6 +156,9 @@ def production_status(output_dir, timeout=30):
     if manifest.get('mode') not in ('condor', 'jupiter'):
         result.update(state=manifest.get('state', 'unknown'), counts={},
                       note='Recorded local state only; no live process or output validation')
+        if stages:
+            result['stages'] = {'checked': 0, 'skipped': 0,
+                                'note': 'Stages are only estimated for running Condor jobs'}
         return result
 
     submission = manifest.get('submission', {})
@@ -174,6 +218,8 @@ def production_status(output_dir, timeout=30):
                             'transferring', 'suspended', 'pending', 'prepared', 'completed') if state in states), 'unknown')
     result['submission_host'] = submission.get('host')
     result['identity_checks_enabled'] = bool(tagged_id)
+    if stages:
+        add_job_stages(result)
 
     return result
 
