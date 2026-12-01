@@ -84,6 +84,18 @@ ls
 
 echo "> Runnning MG+Pythia+Delphes "
 
+# MadGraph reports a MadSpin failure but continues with the undecayed events
+# (and may leave an empty *_decayed_1 directory), so check it explicitly.
+check_madspin() {
+    local decayed=$1
+    shift
+    if [ ! -f "${decayed}/unweighted_events.lhe.gz" ]; then
+        echo "ERROR: MadSpin was requested but produced no decayed events (missing ${decayed#"${job_dir}"/}/unweighted_events.lhe.gz); check the MadSpin card and the MadGraph output" >&2
+        tar -czf "${output_file}" "$@"
+        exit 1
+    fi
+}
+
 if [ -z ${MG_DIR+x} ] ; then
     source /setup_mg_pythia_delphes.sh
 fi
@@ -120,7 +132,11 @@ if [ "${mgpd_mode}" = gridpack-run ]; then
         exit 1
     fi
     output_dir_name=${base_dir_name}
-    if [ -d "${run_dir}/Events/${base_dir_name}_decayed_1" ]; then
+    if [ -f cards/madspin_card.dat ]; then
+        check_madspin "${run_dir}/Events/${base_dir_name}_decayed_1" \
+            gridpack/madevent/Events gridpack/madevent/Cards cards gridpack_run.cfg
+        output_dir_name=${base_dir_name}_decayed_1
+    elif [ -d "${run_dir}/Events/${base_dir_name}_decayed_1" ]; then
         output_dir_name=${base_dir_name}_decayed_1
     fi
     if [ -f "${run_dir}/Cards/pythia8_card.dat" ]; then
@@ -153,7 +169,10 @@ else
         exit 1
     fi
 
-    if [ -d ${run_dir}/Events/run_01_decayed_1 ] ; then
+    if grep -Eiq '^[[:space:]]*madspin[[:space:]]*=[[:space:]]*(on|onshell|full)[[:space:]]*$' run.mg5; then
+        check_madspin "${run_dir}/Events/run_01_decayed_1" RUN run.mg5
+        output_dir_name=run_01_decayed_1
+    elif [ -d ${run_dir}/Events/run_01_decayed_1 ] ; then
         output_dir_name=run_01_decayed_1
     elif  [ -d ${run_dir}/Events/run_01 ] ; then
         output_dir_name=run_01

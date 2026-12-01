@@ -326,7 +326,10 @@ class GridpackTests(Fixture):
 class GridpackWorkerTests(unittest.TestCase):
     """The real wrapper with fake gridrun/madevent executables."""
 
-    def worker(self, root, decayed, cfg='nevents=25\nnb_core=MGPD_NB_CORE\n', cpus='3'):
+    def worker(self, root, decayed, cfg='nevents=25\nnb_core=MGPD_NB_CORE\n', cpus='3', madspin=None):
+        # madspin: whether the frozen stage-2 inputs carry a MadSpin card (default: decayed).
+        # 'empty' requests MadSpin and leaves an empty decayed directory, as MadGraph does on failure.
+        madspin = decayed if madspin is None else madspin
         gridpack = root / 'gp'
         bin_dir = gridpack / 'madevent' / 'bin'
         (gridpack / 'madevent' / 'Cards').mkdir(parents=True)
@@ -335,6 +338,8 @@ class GridpackWorkerTests(unittest.TestCase):
         (gridpack / 'madevent' / 'Cards' / 'delphes_card.dat').write_text('stale card from stage 1\n')
         decay = ('mkdir -p "$d"_decayed_1\n'
                  'echo decayed | gzip > "$d"_decayed_1/unweighted_events.lhe.gz\n') if decayed else ''
+        if madspin == 'empty':
+            decay = 'mkdir -p "$d"_decayed_1\n'
         (bin_dir / 'gridrun').write_text(
             '#!/bin/bash\necho "$@" > ../gridrun.args\n'
             'd=madevent/Events/GridRun_$2\nmkdir -p "$d"\n'
@@ -352,7 +357,8 @@ class GridpackWorkerTests(unittest.TestCase):
         with tarfile.open(inputs / 'gridpack.tar.gz', 'w:gz') as archive:
             archive.add(gridpack, arcname='.')
         (inputs / 'cards' / 'pythia8_card.dat').write_text('pythia\n')
-        (inputs / 'cards' / 'madspin_card.dat').write_text('madspin\n')
+        if madspin:
+            (inputs / 'cards' / 'madspin_card.dat').write_text('madspin\n')
         (inputs / 'mgpd_mode').write_text('gridpack-run\n')
         (inputs / 'gridpack_run.cfg').write_text(cfg)
         work = root / 'work'
@@ -381,7 +387,8 @@ class GridpackWorkerTests(unittest.TestCase):
                 self.assertTrue((work / 'me5.seen').read_text().endswith('\nrun_mode = 2\nnb_core = 3\n'))
                 # Stage-2 cards replace the gridpack's; an absent Delphes card is removed.
                 self.assertEqual((work / 'cards.seen').read_text().split(),
-                                 ['madspin_card.dat', 'me5_configuration.txt', 'pythia8_card.dat'])
+                                 (['madspin_card.dat'] if decayed else []) +
+                                 ['me5_configuration.txt', 'pythia8_card.dat'])
                 with tarfile.open(work / 'output_events_5_0.tar.gz') as archive:
                     names = set(archive.getnames())
                     expected = {'output_events_5_0_unweighted_events.lhe.gz', 'output_events_5_0_delphes_events.root',
@@ -392,6 +399,18 @@ class GridpackWorkerTests(unittest.TestCase):
                     self.assertEqual(names, expected)
                     lhe = archive.extractfile('output_events_5_0_unweighted_events.lhe.gz').read()
                     self.assertEqual(gzip.decompress(lhe), b'decayed\n' if decayed else b'parton\n')
+
+    def test_failed_madspin_fails_before_the_shower(self):
+        for madspin in ('empty', True):  # empty or missing decayed directory
+            with self.subTest(madspin=madspin), tempfile.TemporaryDirectory() as tmp:
+                result, work = self.worker(Path(tmp), False, madspin=madspin)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('ERROR: MadSpin was requested but produced no decayed events', result.stderr)
+                self.assertFalse((work / 'shower.seen').exists())
+                with tarfile.open(work / 'output_events_5_0.tar.gz') as archive:
+                    names = archive.getnames()
+                self.assertIn('cards/madspin_card.dat', names)
+                self.assertIn('gridpack/madevent/Events/GridRun_321/unweighted_events.lhe.gz', names)
 
     def test_malformed_run_configuration_fails_before_generation(self):
         cases = [('nevents=0\nnb_core=\n', '2'), ('nevents=25\n', '2'), ('nevents=25\nnb_core=x\n', '2'),

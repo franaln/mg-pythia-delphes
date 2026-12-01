@@ -26,7 +26,10 @@ class OutputContractTests(unittest.TestCase):
     def setUp(self):
         installed_image(self)
 
-    def production(self, root, mode, outputs, *, decayed=False, missing=None, converter='ok', assembly_failure=None, output_failure=None):
+    def production(self, root, mode, outputs, *, decayed=False, missing=None, converter='ok', assembly_failure=None, output_failure=None, madspin=None):
+        # madspin: None (no card), 'ok' (decayed events), 'failed' (MadGraph leaves an
+        # empty decayed directory and showers the undecayed run_01) or 'absent'.
+        decayed = decayed or madspin == 'ok'
         tools = root / 'tools'
         tools.mkdir()
         # The external simulator knows nothing about requested outputs: it emits
@@ -44,6 +47,8 @@ files = {{'sample_delphes_events.root': b'ROOT-placeholder',
 for name, data in files.items():
     if name != {missing!r}:
         (out / name).write_bytes(data)
+if {madspin == 'failed'!r}:
+    Path('RUN/Events/run_01_decayed_1').mkdir()
 if {decayed!r}:
     before = Path('RUN/Events/run_01')
     before.mkdir(exist_ok=True)
@@ -82,6 +87,8 @@ Path('executed.mg5').write_bytes(Path('run.mg5').read_bytes())
                   'process': 'generate p p > e+ e-',
                   'cards': {'run': str(card), 'pythia': str(card), 'delphes': str(card)},
                   'options': {'seed': 101}}
+        if madspin:
+            config['cards']['madspin'] = str(card)
         if outputs is not None:
             config['run']['outputs'] = outputs
         with redirect_stdout(io.StringIO()):
@@ -237,6 +244,36 @@ Path('executed.mg5').write_bytes(Path('run.mg5').read_bytes())
                 if failure[0] in ('tar', 'find'):
                     self.assertFalse(any(name.endswith('_logs.tar') for name in names))
                 self.assertFalse(any(name.endswith('.pending') for name in names))
+
+    def test_failed_madspin_fails_the_condor_job_with_diagnostics(self):
+        # MadGraph reports a MadSpin failure, showers the undecayed events and exits 0.
+        for madspin in ('failed', 'absent'):
+            with self.subTest(madspin=madspin), tempfile.TemporaryDirectory() as tmp:
+                result, _, _, work = self.production(Path(tmp), 'condor', ['lhe', 'root', 'lhco'], madspin=madspin)
+                self.assertIn('madspin=ON', (work / 'executed.mg5').read_text())
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('ERROR: MadSpin was requested but produced no decayed events', result.stderr)
+                self.assertNotIn('Finished OK', result.stdout)
+                with tarfile.open(work / 'output_sample_123_0.tar.gz') as archive:
+                    names = archive.getnames()
+                self.assertIn('run.mg5', names)
+                self.assertIn('RUN/generation.log', names)
+                self.assertIn('RUN/Events/run_01/sample_delphes_events.root', names)
+
+    def test_successful_or_absent_madspin_keeps_condor_outputs(self):
+        for madspin in ('ok', None):
+            with self.subTest(madspin=madspin), tempfile.TemporaryDirectory() as tmp:
+                result, _, _, work = self.production(Path(tmp), 'condor', ['lhe', 'root', 'lhco'], madspin=madspin)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('madspin=ON' in (work / 'executed.mg5').read_text(), madspin == 'ok')
+                self.assertIn('Finished OK', result.stdout)
+                with tarfile.open(work / 'output_sample_123_0.tar.gz') as archive:
+                    names = set(archive.getnames())
+                expected = {'output_sample_123_0_unweighted_events.lhe.gz', 'output_sample_123_0_delphes_events.root',
+                            'output_sample_123_0_delphes_events.lhco'}
+                if madspin:
+                    expected.add('output_sample_123_0_unweighted_events_before_decay.lhe.gz')
+                self.assertEqual(names, expected)
 
     def test_final_archive_failure_is_still_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:
