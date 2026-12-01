@@ -237,8 +237,10 @@ python scripts/deploy_shared.py --build --with-mcp --version 0.6.1 --outdir dist
 ```
 
 Use `--source PATH` to select another checkout, including a detached worktree at
-a release tag. `--version` verifies package metadata; the script does not fetch
-Git changes. Existing wheels are not overwritten. `--build` cannot be combined
+a release tag. Wheels are built from an export of its committed `HEAD` (printed
+as `Source commit:`), so untracked or ignored files such as a stale `build/`
+never reach a release; uncommitted changes to tracked files are refused.
+`--version` verifies package metadata; the script does not fetch Git changes. Existing wheels are not overwritten. `--build` cannot be combined
 with installation/activation. `--python` selects the installed runtime, not the
 wheel builder. Core-only installations support Python 3.9+; MCP requires 3.11+.
 

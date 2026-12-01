@@ -2,11 +2,13 @@
 """Install versioned CLI/MCP environments, select current, or create launchers."""
 import argparse
 from email.parser import BytesParser
+import io
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import sys
+import tarfile
 import tempfile
 import uuid
 import zipfile
@@ -155,6 +157,35 @@ def create_wrappers(prefix, bin_dir, has_mcp):
         print(f'Created wrapper: {path}')
 
 
+def git(source, *arguments, text=True):
+    try:
+        return subprocess.run(['git', '-C', str(source), *arguments], check=True,
+                              capture_output=True, text=text).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = getattr(exc, 'stderr', None) or exc
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors='replace')
+        raise ValueError(f'git {arguments[0]} failed for {source}: {str(detail).strip()}') from None
+
+
+def export_source(source, destination):
+    """Copy the committed tree of a Git checkout and return its commit.
+
+    Wheels are built from this copy, so untracked or ignored files in the
+    checkout (stale build/ trees, scratch modules) never reach a release.
+    """
+    if Path(git(source, 'rev-parse', '--show-toplevel').strip()).resolve() != source:
+        raise ValueError(f'Source must be the top level of a Git checkout: {source}')
+    if git(source, 'status', '--porcelain', '--untracked-files=no').strip():
+        raise ValueError(f'Source has uncommitted changes to tracked files; commit them or choose another --source: {source}')
+    commit = git(source, 'rev-parse', 'HEAD').strip()
+    archive = git(source, 'archive', '--format=tar', commit, text=False)
+    destination.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
+        tree.extractall(destination, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
+    return commit
+
+
 def build_wheels(source, outdir, with_mcp=False, version=None):
     """Build/check wheel metadata and publish without replacing existing files."""
     source = source.resolve(strict=True)
@@ -162,6 +193,9 @@ def build_wheels(source, outdir, with_mcp=False, version=None):
     outdir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.mgpd-build-', dir=outdir.parent) as directory:
         staging = Path(directory)
+        commit = export_source(source, staging / 'source')
+        print(f'Source commit: {commit} ({source})')
+        source = staging / 'source'
         core_out = staging / 'core'
         subprocess.run([sys.executable, '-m', 'build', '--wheel', '--outdir', str(core_out), str(source)], check=True)
         core, = core_out.glob('*.whl')
@@ -200,7 +234,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', action='store_true', help='Only build release wheels as a normal user; no shared venv or current changes')
     parser.add_argument('--outdir', type=Path, help='Build-only output directory (default: ./dist)')
-    parser.add_argument('--source', type=Path, help='Source checkout for building; default: checkout containing this script')
+    parser.add_argument('--source', type=Path, help='Git checkout to build from (its committed HEAD; uncommitted tracked changes are refused); default: checkout containing this script')
     parser.add_argument('--deploy-venv', action='store_true', help='Install a new versioned venv; do not select it unless requested')
     parser.add_argument('--update-current', action='store_true', help='Validate and select the requested installed version')
     parser.add_argument('--create-wrapper', action='store_true', help='Create mgpd and, if installed, mgpd-mcp launchers')

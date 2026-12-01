@@ -3,9 +3,11 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 from pathlib import Path
+import os
 import subprocess
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +16,51 @@ import zipfile
 spec = importlib.util.spec_from_file_location('deploy_shared', Path(__file__).resolve().parents[1] / 'scripts/deploy_shared.py')
 deployment = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deployment)
+
+
+@unittest.skipUnless(shutil.which('git'), 'git is not installed')
+class SourceExportTests(unittest.TestCase):
+    """Real Git: only committed files of the checkout are exported for building."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.repo = self.root / 'repo'
+        (self.repo / 'src/pkg').mkdir(parents=True)
+        (self.repo / '.gitignore').write_text('build/\n')
+        (self.repo / 'src/pkg/module.py').write_text('committed = True\n')
+        env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.invalid',
+                   GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.invalid')
+        for command in (['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'initial']):
+            subprocess.run(['git', '-C', str(self.repo), *command], check=True, env=env, capture_output=True)
+        # The 0.6.0 wheel picked up files like these from the checkout.
+        (self.repo / 'build/lib/pkg').mkdir(parents=True)
+        (self.repo / 'build/lib/pkg/stale.py').write_text('stale = True\n')
+        (self.repo / 'src/pkg/scratch.py').write_text('untracked = True\n')
+
+    def exported(self, destination):
+        return sorted(str(path.relative_to(destination)) for path in destination.rglob('*') if path.is_file())
+
+    def test_exports_only_committed_files(self):
+        destination = self.root / 'export'
+        commit = deployment.export_source(self.repo, destination)
+        self.assertEqual(len(commit), 40)
+        self.assertEqual(self.exported(destination), ['.gitignore', 'src/pkg/module.py'])
+
+    def test_refuses_uncommitted_tracked_changes_and_non_toplevel_sources(self):
+        (self.repo / 'src/pkg/module.py').write_text('committed = False\n')
+        with self.assertRaisesRegex(ValueError, 'uncommitted changes'):
+            deployment.export_source(self.repo, self.root / 'export')
+        with self.assertRaisesRegex(ValueError, 'top level'):
+            deployment.export_source(self.repo / 'src', self.root / 'export')
+        self.assertFalse((self.root / 'export').exists())
+
+    def test_refuses_a_directory_outside_git(self):
+        plain = self.root / 'plain'
+        plain.mkdir()
+        with self.assertRaisesRegex(ValueError, 'git rev-parse failed'):
+            deployment.export_source(plain, self.root / 'export')
 
 
 class DeploymentTests(unittest.TestCase):
@@ -31,6 +78,7 @@ class DeploymentTests(unittest.TestCase):
         self.mcp = self.make_wheel('mg-pythia-delphes-mcp', '0.2.0')
         self.commands = []
         self.fail = None
+        self.dirty = ''
         self.mock = patch.object(deployment.subprocess, 'run', side_effect=self.run_fake)
         self.mock.start()
         self.addCleanup(self.mock.stop)
@@ -55,8 +103,10 @@ class DeploymentTests(unittest.TestCase):
             (path / 'bin/mgpd-mcp').touch()
         return path
 
-    def run_fake(self, command, check):
+    def run_fake(self, command, check, **options):
         self.commands.append(command)
+        if command[0] == 'git':
+            return self.fake_git(command)
         if len(command) > 2 and command[1] == '-c':
             compile(command[2], '<deployment-check>', 'exec')
         if self.fail and self.fail(command):
@@ -74,6 +124,23 @@ class DeploymentTests(unittest.TestCase):
             if any('mg_pythia_delphes_mcp-' in str(argument) for argument in command[4:]):
                 (bin_dir / 'mgpd-mcp').touch()
         return subprocess.CompletedProcess(command, 0)
+
+    def fake_git(self, command):
+        arguments = command[3:]
+        if arguments == ['rev-parse', '--show-toplevel']:
+            output = command[2] + '\n'
+        elif arguments[0] == 'status':
+            output = self.dirty
+        elif arguments == ['rev-parse', 'HEAD']:
+            output = 'c' * 40 + '\n'
+        else:
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode='w') as archive:
+                data = b'[project]\n'
+                member = tarfile.TarInfo('pyproject.toml'); member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+            output = stream.getvalue()
+        return subprocess.CompletedProcess(command, 0, stdout=output, stderr='')
 
     def cli(self, *args):
         with redirect_stderr(self.output):
@@ -97,8 +164,22 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual({path.name for path in output.glob('*.whl')}, {self.wheel.name, self.mcp.name})
         self.assertEqual(self.current.resolve(), self.old)
         self.assertFalse((self.prefix / 'mgpd-0.2.0').exists())
-        self.assertTrue(all(command[1:3] == ['-m', 'build'] for command in self.commands))
+        builds = [command for command in self.commands if command[0] != 'git']
+        self.assertTrue(builds and all(command[1:3] == ['-m', 'build'] for command in builds))
+        # Wheels are built from an exported copy of the committed tree, not the checkout.
+        for command in builds:
+            built = Path(command[-1]).relative_to(self.root)
+            self.assertTrue(built.parts[0].startswith('.mgpd-build-') and built.parts[1] == 'source', built)
+        self.assertIn('Source commit: ' + 'c' * 40, self.output.getvalue())
         self.assertFalse(self.bins.exists())
+
+    def test_build_refuses_uncommitted_tracked_changes(self):
+        self.dirty = ' M src/mgpd/_version.py\n'
+        output = self.root / 'release'
+        self.assertEqual(self.cli('--build', '--with-mcp', '--outdir', str(output), '--source', str(self.root)), 1)
+        self.assertIn('uncommitted changes', self.output.getvalue())
+        self.assertFalse([command for command in self.commands if command[0] != 'git'])
+        self.assertFalse(list(output.glob('*.whl')))
 
     def test_core_only_build_and_existing_wheel_refusal(self):
         output = self.root / 'release'
