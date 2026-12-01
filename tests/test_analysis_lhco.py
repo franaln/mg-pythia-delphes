@@ -1,7 +1,6 @@
 """Independent standard-LHCO fixtures; native converter acceptance is separate."""
 from contextlib import redirect_stdout
 import gzip
-from importlib.util import find_spec
 import io
 import math
 from pathlib import Path
@@ -10,6 +9,7 @@ import unittest
 
 import yaml
 from mgpd.analysis import analysis_example, plan_analysis, run_analysis, render_analysis
+from mgpd.analysis.dependencies import missing_dependencies
 from mgpd.analysis.engine import calculate_analysis
 from mgpd.analysis.lhco_reader import iter_lhco_batches, iter_lhco_events
 from mgpd.cli import main
@@ -126,7 +126,7 @@ class LHCOTests(unittest.TestCase):
         result = calculate_analysis(self.plan())
         self.assertEqual([r['n'] for r in result['cutflow']], [1, 0, 0, 0])
 
-    @unittest.skipUnless(find_spec('matplotlib') and find_spec('uproot'), 'requires analysis extra')
+    @unittest.skipIf(missing_dependencies(), 'requires analysis extra')
     def test_cli_plots_and_saved_rendering(self):
         config_path = self.directory / 'analysis.yml'; config_path.write_text(yaml.safe_dump(self.config))
         output = self.directory / 'output'
@@ -136,7 +136,7 @@ class LHCOTests(unittest.TestCase):
         self.path.unlink()
         self.assertEqual(render_analysis(output, self.directory / 'rendered')['events_processed'], 3)
 
-    @unittest.skipUnless(find_spec('uproot'), 'requires analysis extra')
+    @unittest.skipIf(missing_dependencies(), 'requires analysis extra')
     def test_malformed_later_event_publishes_no_output(self):
         self.path.write_text(self.text + '\n0 104 0\n1 1 broken\n')
         plan = self.plan()

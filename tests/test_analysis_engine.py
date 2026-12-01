@@ -2,7 +2,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import io
-from importlib.util import find_spec
 import json
 import math
 from pathlib import Path
@@ -12,6 +11,7 @@ from unittest.mock import patch
 
 import yaml
 from mgpd.analysis import plan_analysis, run_analysis
+from mgpd.analysis.dependencies import missing_dependencies
 from mgpd.analysis.engine import calculate_analysis
 from mgpd.analysis.evaluation import Expression, _pair
 from mgpd.analysis.readers import Momentum, iter_lhe_batches
@@ -45,8 +45,7 @@ def analysis_config():
     return data
 
 
-@unittest.skipUnless(all(find_spec(name) for name in ('numpy', 'awkward', 'vector', 'uproot', 'matplotlib')),
-                     'Install the analysis/dev extra for execution tests')
+@unittest.skipIf(missing_dependencies(), 'Install the analysis/dev extra for execution tests')
 class AnalysisEngineTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

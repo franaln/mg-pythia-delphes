@@ -14,6 +14,7 @@ from unittest.mock import patch
 import yaml
 from mcp import Client, StdioServerParameters
 from mgpd.analysis import analysis_example, plan_analysis, run_analysis
+from mgpd.analysis.dependencies import missing_dependencies
 from mgpd_mcp import analysis_tools
 from mgpd_mcp.paths import Workspace
 from mgpd_mcp.worker import dispatch
@@ -26,6 +27,10 @@ def lhe():
         events.append(f'<event>\n2 1 {weight} 91 .007 .1\n11 1 0 0 0 0 {p} 0 0 {p} 0 0 9\n'
                       f'{-11 if opposite else 11} 1 0 0 0 0 {-p} 0 0 {p} 0 0 9\n</event>\n')
     return header + ''.join(events) + '</LesHouchesEvents>\n'
+
+
+# Tests that run an analysis to completion need the optional analysis stack.
+requires_analysis = unittest.skipIf(missing_dependencies(), 'requires analysis extra')
 
 
 class AnalysisTests(unittest.IsolatedAsyncioTestCase):
@@ -88,6 +93,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(plan['output'], 'project/result')
             self.assertEqual(plan['config_path'], 'project/analysis.yml')
 
+    @requires_analysis
     async def test_disconnect_reconnect_duplicate_and_cli_api_parity(self):
         options = {**self.options, 'plots': True}
         before = hashlib.sha256(self.input.read_bytes()).hexdigest()
@@ -122,6 +128,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             report = await self.call(client, 'analysis_report', {'output': 'result', 'operation_id': operation['operation_id']})
             self.assertEqual(report['events_processed'], 3)
 
+    @requires_analysis
     async def test_concurrent_starts_and_review_mutations(self):
         async with self.client(True) as client:
             review = await self.call(client, 'plan_analysis', self.options)
@@ -177,6 +184,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue((await client.call_tool('start_analysis', {**self.options, 'analysis_sha256': review['analysis_sha256']})).is_error)
             self.assertFalse(list(outside.glob('result*')))
 
+    @requires_analysis
     async def test_root_lhco_and_explicit_physical_normalization(self):
         import awkward as ak
         import uproot
@@ -219,6 +227,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first['operation_id'], second['operation_id'])
         self.assertFalse((self.root/'result').exists())
 
+    @requires_analysis
     async def test_managed_dataset_review_mutation_and_report_integrity(self):
         dataset = self.root/'dataset'; dataset.mkdir()
         merged = dataset/'events.lhe.gz'; merged.write_bytes(self.input.read_bytes())
@@ -251,6 +260,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             page = await self.call(client, 'analysis_status', {**result_options, 'log_offset': 2, 'log_limit': 3})
             self.assertEqual((page['log_text'],page['log_next_offset']), ('234',5))
 
+    @requires_analysis
     async def test_analysis_outlives_connection_and_per_call_timeout(self):
         text = lhe(); start=text.index('<event>'); stop=text.rindex('</event>')+len('</event>')
         self.input.write_bytes(gzip.compress((text[:start]+text[start:stop]*20000+'\n</LesHouchesEvents>').encode()))

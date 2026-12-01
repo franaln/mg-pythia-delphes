@@ -2,7 +2,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 import copy
 import csv
-from importlib.util import find_spec
 import io
 import json
 import math
@@ -17,12 +16,13 @@ from unittest.mock import patch
 import yaml
 from mgpd.analysis import analysis_example, plan_analysis, render_analysis, run_analysis
 from mgpd.analysis.config import load_analysis_config
+from mgpd.analysis.dependencies import missing_dependencies
 from mgpd.analysis.reporting import histogram_plot_data, validate_numerical, write_cutflow_csv
 from mgpd.analysis.saved import load_saved_results
 from mgpd.cli import main
 from test_analysis_engine import analysis_config, document, EVENTS
 
-HAS_ANALYSIS = all(find_spec(name) for name in ('numpy', 'awkward', 'vector', 'uproot', 'matplotlib'))
+HAS_ANALYSIS = not missing_dependencies()
 
 
 class AnalysisExampleTests(unittest.TestCase):

@@ -1,6 +1,5 @@
 """Analytic Delphes split-tree execution fixtures (not a live Delphes test)."""
 from contextlib import redirect_stdout
-from importlib.util import find_spec
 import io
 import math
 from pathlib import Path
@@ -11,11 +10,12 @@ import yaml
 
 from mgpd.analysis import plan_analysis, run_analysis, analysis_example, render_analysis
 from mgpd.cli import main
+from mgpd.analysis.dependencies import missing_dependencies
 from mgpd.analysis.engine import calculate_analysis
 from test_analysis_engine import analysis_config
 
 
-@unittest.skipUnless(find_spec('uproot') and find_spec('awkward'), 'requires analysis extra')
+@unittest.skipIf(missing_dependencies(), 'requires analysis extra')
 class RootAnalysisTests(unittest.TestCase):
     def setUp(self):
         import awkward as ak

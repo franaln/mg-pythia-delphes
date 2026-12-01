@@ -3,7 +3,6 @@ from contextlib import redirect_stdout
 import copy
 import csv
 import gzip
-from importlib.util import find_spec
 import io
 import json
 from pathlib import Path
@@ -13,6 +12,7 @@ from unittest.mock import patch
 
 from mgpd.analysis import plan_analysis, run_analysis, render_analysis
 from mgpd.analysis.config import validate_analysis_config
+from mgpd.analysis.dependencies import missing_dependencies
 from mgpd.analysis.reporting import histogram_plot_data
 from mgpd.analysis.saved import load_saved_results
 from mgpd.storage import file_sha256
@@ -139,7 +139,7 @@ class DatasetPlanningTests(DatasetFixture):
                 validate_analysis_config(config)
 
 
-@unittest.skipUnless(find_spec('uproot') and find_spec('matplotlib'), 'requires analysis extra')
+@unittest.skipIf(missing_dependencies(), 'requires analysis extra')
 class DatasetExecutionTests(DatasetFixture):
 
     def test_managed_event_totals_metadata_mutation_and_output_confinement(self):

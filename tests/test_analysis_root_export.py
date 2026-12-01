@@ -1,5 +1,4 @@
 """Round-trip TH1D bins/errors/flows from independently known signed fixtures."""
-from importlib.util import find_spec
 import hashlib
 import json
 from pathlib import Path
@@ -10,11 +9,11 @@ import unittest
 from unittest.mock import patch
 
 from mgpd.analysis import plan_analysis, run_analysis, render_analysis
+from mgpd.analysis.dependencies import missing_dependencies
 from test_analysis_engine import analysis_config, document, event
 
 
-@unittest.skipUnless(all(find_spec(p) for p in ('numpy', 'awkward', 'vector', 'uproot', 'matplotlib')),
-                     'requires analysis extra')
+@unittest.skipIf(missing_dependencies(), 'requires analysis extra')
 class RootExportTests(unittest.TestCase):
     def setUp(self):
         import numpy as np
