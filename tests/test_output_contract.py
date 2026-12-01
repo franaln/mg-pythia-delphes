@@ -245,35 +245,54 @@ Path('executed.mg5').write_bytes(Path('run.mg5').read_bytes())
                     self.assertFalse(any(name.endswith('_logs.tar') for name in names))
                 self.assertFalse(any(name.endswith('.pending') for name in names))
 
-    def test_failed_madspin_fails_the_condor_job_with_diagnostics(self):
+    def test_failed_madspin_fails_the_job(self):
         # MadGraph reports a MadSpin failure, showers the undecayed events and exits 0.
-        for madspin in ('failed', 'absent'):
-            with self.subTest(madspin=madspin), tempfile.TemporaryDirectory() as tmp:
-                result, _, _, work = self.production(Path(tmp), 'condor', ['lhe', 'root', 'lhco'], madspin=madspin)
-                self.assertIn('madspin=ON', (work / 'executed.mg5').read_text())
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn('ERROR: MadSpin was requested but produced no decayed events', result.stderr)
-                self.assertNotIn('Finished OK', result.stdout)
-                with tarfile.open(work / 'output_sample_123_0.tar.gz') as archive:
-                    names = archive.getnames()
-                self.assertIn('run.mg5', names)
-                self.assertIn('RUN/generation.log', names)
-                self.assertIn('RUN/Events/run_01/sample_delphes_events.root', names)
+        for mode in ('local-apptainer', 'local-docker', 'condor'):
+            for madspin in ('failed', 'absent'):
+                with self.subTest(mode=mode, madspin=madspin), tempfile.TemporaryDirectory() as tmp:
+                    result, prepared, _, work = self.production(Path(tmp), mode, ['lhe', 'root', 'lhco'], madspin=madspin)
+                    self.assertIn('madspin=ON', (work / 'executed.mg5').read_text())
+                    if mode != 'condor':
+                        self.assertIsInstance(result, subprocess.CalledProcessError)
+                        self.assertEqual(mgpd.read_production_manifest(prepared.output_dir)['state'], 'failed')
+                        # The working directory stays in place for diagnosis.
+                        self.assertTrue((work / 'RUN/Events/run_01/sample_delphes_events.root').exists())
+                        self.assertFalse(list(work.glob('RUN/Events/*/*.lhco')))
+                        continue
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn('ERROR: MadSpin was requested but produced no decayed events', result.stderr)
+                    self.assertNotIn('Finished OK', result.stdout)
+                    with tarfile.open(work / 'output_sample_123_0.tar.gz') as archive:
+                        names = archive.getnames()
+                    self.assertIn('run.mg5', names)
+                    self.assertIn('RUN/generation.log', names)
+                    self.assertIn('RUN/Events/run_01/sample_delphes_events.root', names)
 
-    def test_successful_or_absent_madspin_keeps_condor_outputs(self):
-        for madspin in ('ok', None):
-            with self.subTest(madspin=madspin), tempfile.TemporaryDirectory() as tmp:
-                result, _, _, work = self.production(Path(tmp), 'condor', ['lhe', 'root', 'lhco'], madspin=madspin)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual('madspin=ON' in (work / 'executed.mg5').read_text(), madspin == 'ok')
-                self.assertIn('Finished OK', result.stdout)
-                with tarfile.open(work / 'output_sample_123_0.tar.gz') as archive:
-                    names = set(archive.getnames())
-                expected = {'output_sample_123_0_unweighted_events.lhe.gz', 'output_sample_123_0_delphes_events.root',
-                            'output_sample_123_0_delphes_events.lhco'}
-                if madspin:
-                    expected.add('output_sample_123_0_unweighted_events_before_decay.lhe.gz')
-                self.assertEqual(names, expected)
+    def test_successful_or_absent_madspin_keeps_outputs(self):
+        for mode in ('local-apptainer', 'local-docker', 'condor'):
+            for madspin in ('ok', None):
+                with self.subTest(mode=mode, madspin=madspin), tempfile.TemporaryDirectory() as tmp:
+                    result, prepared, job, work = self.production(Path(tmp), mode, ['lhe', 'root', 'lhco'], madspin=madspin)
+                    self.assertTrue(result is None or result.returncode == 0,
+                                    getattr(result, 'stderr', str(result)))
+                    self.assertEqual('madspin=ON' in (work / 'executed.mg5').read_text(), madspin == 'ok')
+                    if mode != 'condor':
+                        self.assertEqual(mgpd.read_production_manifest(prepared.output_dir)['state'],
+                                         'execution_finished')
+                        events = work / 'RUN/Events' / ('run_01_decayed_1' if madspin else 'run_01')
+                        self.assertEqual(sorted(path.name for path in events.iterdir()),
+                                         sorted([f'{events.name}_sample_banner.txt', 'sample_delphes_events.lhco',
+                                                 'sample_delphes_events.root', 'sample_pythia8_events.hepmc.gz',
+                                                 'unweighted_events.lhe.gz']))
+                        continue
+                    self.assertIn('Finished OK', result.stdout)
+                    with tarfile.open(work / 'output_sample_123_0.tar.gz') as archive:
+                        names = set(archive.getnames())
+                    expected = {'output_sample_123_0_unweighted_events.lhe.gz', 'output_sample_123_0_delphes_events.root',
+                                'output_sample_123_0_delphes_events.lhco'}
+                    if madspin:
+                        expected.add('output_sample_123_0_unweighted_events_before_decay.lhe.gz')
+                    self.assertEqual(names, expected)
 
     def test_final_archive_failure_is_still_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:

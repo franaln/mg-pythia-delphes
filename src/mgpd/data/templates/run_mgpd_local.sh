@@ -32,7 +32,15 @@ if ! mg5_aMC run.mg5; then
     exit 1
 fi
 
-if [ -d "${run_dir}/Events/run_01_decayed_1" ] ; then
+# MadGraph reports a MadSpin failure but continues with the undecayed events
+# (and may leave an empty run_01_decayed_1 directory), so check it explicitly.
+if grep -Eiqs '^[[:space:]]*madspin[[:space:]]*=[[:space:]]*(on|onshell|full)[[:space:]]*$' run.mg5; then
+    if [ ! -f "${run_dir}/Events/run_01_decayed_1/unweighted_events.lhe.gz" ]; then
+        echo "ERROR: MadSpin was requested but produced no decayed events (missing RUN/Events/run_01_decayed_1/unweighted_events.lhe.gz); check the MadSpin card and the MadGraph output preserved in ${run_dir}" >&2
+        exit 1
+    fi
+    output_dir_name=run_01_decayed_1
+elif [ -d "${run_dir}/Events/run_01_decayed_1" ] ; then
     output_dir_name=run_01_decayed_1
 elif  [ -d "${run_dir}/Events/run_01" ] ; then
     output_dir_name=run_01
