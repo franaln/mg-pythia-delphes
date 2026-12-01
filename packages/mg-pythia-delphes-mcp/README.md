@@ -170,8 +170,13 @@ specific process. A complete command block with newline characters is accepted,
 including model imports, definitions and `add process`. Omit `process` to retain
 the starter/copied process. An override replaces any process-card reference;
 complete input-directory/file configurations cannot override their process.
-Models other than `sm` require matching cards. MadGraph syntax is checked when
-MadGraph runs, not during creation.
+If the process imports a model other than `sm`, the bundled `sm` param card is
+left out (MadGraph uses the model's default card) and the result's `notes` say so;
+a copy drops the param card only when it is the unmodified bundled card. Other
+cards are not adapted to the model. `validate_config`, `inspect_config`,
+`plan_config_change` and `prepare_production` return non-blocking `warnings`, for
+example when `cards.param` is still the bundled `sm` card for another model.
+MadGraph syntax is checked when MadGraph runs, not during creation.
 
 `template` and `copy_from` are mutually exclusive. Outputs must be new directories
 inside the workspace. Project creation never prepares or submits jobs.

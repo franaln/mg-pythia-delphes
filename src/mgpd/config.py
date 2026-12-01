@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .models import MAX_SEED
 from .images import apptainer_reference, docker_reference
+from .templates import _resource
 
 
 def resolve_run_mode(mode):
@@ -289,6 +290,73 @@ def check_madgraph_commands(config, base_directory=None):
         found = '; '.join(f'line {number}: {line}' for number, _, _, line in commands)
         raise ValueError(f'{name} must not contain output/launch commands ({found}): mgpd adds '
                          '"output RUN" and "launch RUN" itself. Remove those lines.')
+
+
+MODEL_IMPORT = re.compile(r'^\s*import\s+model\s+(\S+)', re.IGNORECASE)
+BUNDLED_PARAM_CARD = 'cards/param_card.dat'
+
+
+def imported_model(text):
+    """Model name of the last 'import model' command, or 'sm' (MadGraph's default)."""
+    models = [match[1] for match in (MODEL_IMPORT.match(line.split('#', 1)[0])
+                                     for line in str(text).splitlines()) if match]
+    return models[-1] if models else 'sm'
+
+
+def uses_bundled_param_card_model(model):
+    """The bundled param card is MadGraph's sm restrict_default card.
+
+    MadGraph rejects it for other sm restrictions with different blocks (for
+    example sm-full) and, for other models, fills missing parameters with
+    model defaults or fails. Only plain sm is known to match it.
+    """
+    return model == 'sm'
+
+
+def is_bundled_param_card(path):
+    try:
+        return Path(path).read_bytes() == _resource(BUNDLED_PARAM_CARD).read_bytes()
+    except OSError:
+        return False
+
+
+def config_warnings(config, base_directory=None):
+    """Non-blocking problems MadGraph would only report after submission.
+
+    Currently: the process imports a model other than sm while cards.param is
+    the bundled sm card. Complete input directories/files are not inspected.
+    """
+    if any(key in config for key in ('input_dirs', 'input_dir', 'input_files')):
+        return []
+    cards = config.get('cards')
+    if not isinstance(cards, dict) or 'param' not in cards:
+        return []
+
+    def resolve(path):
+        path = Path(path)
+        return Path(base_directory) / path if base_directory is not None and not path.is_absolute() else path
+
+    if 'proc' in cards:
+        try:
+            text = resolve(cards['proc']).read_text()
+        except OSError:
+            return []
+    else:
+        text = config.get('process', '')
+    model = imported_model(text)
+    if uses_bundled_param_card_model(model):
+        return []
+    param = cards['param']
+    entries = param.items() if isinstance(param, dict) else [(None, param)]
+    warnings = []
+    for sample, card in entries:
+        if is_bundled_param_card(resolve(card)):
+            key = 'cards.param' if sample is None else f'cards.param.{sample}'
+            warnings.append(f'The process imports model {model}, but {key} ({card}) is the bundled sm '
+                            'param card. MadGraph will reject it or fill missing parameters with model '
+                            f'defaults. Remove {key} to use the default card of {model}, or provide a '
+                            f'param card for {model}.')
+    return warnings
 
 
 def load_config(config_file, run_mode=None):

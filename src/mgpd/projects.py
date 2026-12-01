@@ -6,7 +6,8 @@ import shutil
 import tempfile
 
 import yaml
-from .config import resolve_run_mode, validate_config
+from .config import (imported_model, is_bundled_param_card, resolve_run_mode, uses_bundled_param_card_model,
+                     validate_config)
 from .preparation import prepare_production
 from .templates import load_template, _resource
 
@@ -33,13 +34,24 @@ def _set_process(config, process):
     config.get('cards', {}).pop('proc', None)
 
 
+def _model_default_note(model, removed_file=None):
+    note = (f'The process imports model {model}: cards.param is omitted, so MadGraph uses the '
+            f'default param card of {model}. The bundled param card only matches model sm. '
+            'To edit parameters, run once and copy RUN/Cards/param_card.dat from the '
+            'production (or provide a card for the model), then set cards.param.')
+    if removed_file is not None:
+        note += f' The copied {removed_file} is kept but no longer used.'
+    return note
+
+
 def create_project(directory, *, template, name=None, level='parton', mode='local', image=None,
                    nevents=100, njobs=1, seed=None, process=None):
     """Copy an SM starter YAML/cards into a NEW directory, without running work.
 
-    All cards are editable copies. The bundled param card assumes model sm;
-    a different model/process requires corresponding cards. Images are examples,
-    not downloaded or checked for runtime availability during creation.
+    All cards are editable copies. The bundled param card assumes model sm; a
+    process importing another model gets no param card (the model's default is
+    used) and a note in the result. Images are examples, not downloaded or
+    checked for runtime availability during creation.
     """
 
     if template != 'proc':
@@ -102,9 +114,17 @@ def create_project(directory, *, template, name=None, level='parton', mode='loca
     config['cards'] = cards_dict
     config['options']['seed'] = 'RANDOM' if seed is None else seed
     _set_process(config, process)
+    notes = []
+    model = imported_model(config['process'])
+    if not uses_bundled_param_card_model(model):
+        del config['cards']['param']
+        notes.append(_model_default_note(model))
 
     header = (f'# Created from mgpd template; review physics settings before running.\n'
                '# mgpd run resolves these card paths from this directory.\n')
+    if notes:
+        header += (f'# No param card: process imports model {model}, so MadGraph uses its default card.\n'
+                   '# To change parameters, add cards.param with a card for that model.\n')
 
     content = header + yaml.dump(config, Dumper=_Dumper, sort_keys=False, allow_unicode=True)
 
@@ -130,6 +150,7 @@ def create_project(directory, *, template, name=None, level='parton', mode='loca
         'template': template,
         'directory': str(destination),
         'config_path': str(destination / 'config.yml'),
+        'notes': notes,
         # 'config': config,
         # 'files': ['config.yml', *sorted(config['cards'].values())]
     }
@@ -177,6 +198,15 @@ def copy_project(source, directory, *, name=None, level=None, mode=None, image=N
 
     config = copy.deepcopy(config)
     _set_process(config, process)
+    notes = []
+    if process is not None:
+        model = imported_model(process)
+        param = config.get('cards', {}).get('param')
+        if (not uses_bundled_param_card_model(model) and isinstance(param, str)
+                and is_bundled_param_card(Path(param) if Path(param).is_absolute() else source / param)):
+            # Only the unmodified bundled sm card is dropped; user cards are kept.
+            del config['cards']['param']
+            notes.append(_model_default_note(model, removed_file=param))
 
     for key, value in (('name', name), ('mode', mode), ('image', image),
                        ('nevents', nevents), ('njobs', njobs)):
@@ -284,7 +314,8 @@ def copy_project(source, directory, *, name=None, level=None, mode=None, image=N
     return {
         'template': 'copy',
         'directory': str(destination),
-        'config_path': str(destination / config_path.name)
+        'config_path': str(destination / config_path.name),
+        'notes': notes,
     }
 
 

@@ -99,12 +99,14 @@ def dispatch(request):
         os.chdir(base)  # This worker handles exactly one request, never concurrent calls.
         workspace.config_inputs(config, base)
         mgpd.validate_config(config)
+        warnings = [warning[:2000] for warning in mgpd.config_warnings(config)]
         if operation == 'prepare_production':
             output = workspace.new_output(request['output'])
             workspace.preparation_inputs(config, base, output)
             prepared = mgpd.prepare_production(config, str(output))
-            return {'schema_version': 1, 'ok': True, 'data': prepared_summary(prepared, workspace, limit)}
-        data = {'valid': True, 'config_path': str(path.relative_to(workspace.root)),
+            return {'schema_version': 1, 'ok': True,
+                    'data': {**prepared_summary(prepared, workspace, limit), 'warnings': warnings}}
+        data = {'valid': True, 'warnings': warnings, 'config_path': str(path.relative_to(workspace.root)),
                 'base_directory': str(base.relative_to(workspace.root)),
                 'run': {key: value for key, value in config['run'].items()
                         if key in ('name', 'mode', 'image', 'nevents', 'njobs', 'outputs')},

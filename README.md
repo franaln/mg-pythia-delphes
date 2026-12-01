@@ -78,9 +78,19 @@ mgpd create tau-pair --process "generate p p > ta+ ta-" --level detector --mode 
 mgpd create dileptons --process $'import model sm\ngenerate p p > e+ e-\nadd process p p > mu+ mu-'
 ```
 
-The block is saved unchanged in `config.yml`. Models other than `sm` require
-matching cards; creation does not generate model-specific cards or check
-MadGraph syntax.
+The block is saved unchanged in `config.yml`. The bundled param card is
+MadGraph's `sm` card. If the block imports any other model (including `sm`
+restrictions such as `sm-full` or `sm-no_b_mass`), `mgpd create` leaves out
+`cards.param` and prints a note: MadGraph then uses that model's default param
+card. To change parameters, run once, copy `RUN/Cards/param_card.dat` from the
+production into `cards/` and set `cards.param`. Other cards are not adapted to
+the model, and creation does not check MadGraph syntax or that the model is
+installed in the image.
+
+`mgpd validate-config`, `prepare` and `run` warn (without failing) when the
+process imports another model but `cards.param` is still the bundled `sm` card;
+MadGraph would reject it or fill missing parameters with model defaults. Only
+`import model` commands are inspected.
 
 Do not put `output` or `launch` in the process block or in `cards.proc`. mgpd
 adds `output RUN` and `launch RUN` itself, and another `output` would write a

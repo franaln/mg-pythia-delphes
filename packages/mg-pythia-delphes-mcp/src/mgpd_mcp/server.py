@@ -181,7 +181,7 @@ def create_server(workspace, timeout=120, allow_prepare=False, allow_execute=Fal
                                  image: str | None = None, nevents: int | None = None,
                                  njobs: int | None = None, seed: int | None = None,
                                  process: str | None = None) -> CallToolResult:
-            """Create a NEW editable project from the proc starter or copy_from directory, never both. Defaults for a starter: parton/local/100 events/1 job/random seed. Copies retain settings except explicit overrides; prepared productions are omitted. process accepts a complete inline MadGraph command block, replacing any process card. Model changes require matching cards; complete input-directory/file configurations cannot override process. Requires --allow-config-write. Review/edit YAML before preparing; no jobs run. On uncertainty inspect output before retrying."""
+            """Create a NEW editable project from the proc starter or copy_from directory, never both. Defaults for a starter: parton/local/100 events/1 job/random seed. Copies retain settings except explicit overrides; prepared productions are omitted. process accepts a complete inline MadGraph command block, replacing any process card. If it imports a model other than sm, the bundled sm param card is omitted (MadGraph uses the model's default card; see notes); other model-specific cards remain the user's responsibility; complete input-directory/file configurations cannot override process. Requires --allow-config-write. Review/edit YAML before preparing; no jobs run. On uncertainty inspect output before retrying."""
             return await call('create_project', output=output, template=template, copy_from=copy_from,
                               name=name, level=level, mode=mode, image=image,
                               nevents=nevents, njobs=njobs, seed=seed, process=process)
@@ -193,7 +193,7 @@ def create_server(workspace, timeout=120, allow_prepare=False, allow_execute=Fal
 
     @server.tool(annotations=annotations, structured_output=False)
     async def validate_config(path: str, base_directory: str = '.') -> CallToolResult:
-        """Validate existing YAML and input paths without creating files. Paths in YAML resolve from base_directory."""
+        """Validate existing YAML and input paths without creating files. Paths in YAML resolve from base_directory. Non-blocking warnings (e.g. a bundled sm param card with another model) are listed in warnings."""
         return await call('validate_config', path=path, base_directory=base_directory)
 
     @server.tool(annotations=annotations, structured_output=False)

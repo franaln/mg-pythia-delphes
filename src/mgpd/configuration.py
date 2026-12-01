@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import yaml
 
-from .config import validate_config
+from .config import config_warnings, validate_config
 
 MAX_BYTES = 128 * 1024
 class ConfigWriteUnknown(RuntimeError):
@@ -92,14 +92,15 @@ def _validation(content, base_directory, input_validator=None):
     try:
         data = _data(content)
     except (ValueError, TypeError, yaml.YAMLError) as exc:
-        return {'valid': False, 'errors': [str(exc)[:2000]]}
+        return {'valid': False, 'errors': [str(exc)[:2000]], 'warnings': []}
     if input_validator is not None:
         input_validator(data, base_directory)
     try:
         validate_config(data, base_directory=base_directory)
-        return {'valid': True, 'errors': []}
+        return {'valid': True, 'errors': [],
+                'warnings': [warning[:2000] for warning in config_warnings(data, base_directory)]}
     except (ValueError, TypeError, AttributeError, KeyError, OSError) as exc:
-        return {'valid': False, 'errors': [str(exc)[:2000]]}
+        return {'valid': False, 'errors': [str(exc)[:2000]], 'warnings': []}
 
 
 def inspect_config(path, *, base_directory=None, input_validator=None):
@@ -115,7 +116,7 @@ def inspect_config(path, *, base_directory=None, input_validator=None):
         data = _data(content)
     except (ValueError, TypeError, yaml.YAMLError) as exc:
         data = None
-        validation = {'valid': False, 'errors': [str(exc)[:2000]]}
+        validation = {'valid': False, 'errors': [str(exc)[:2000]], 'warnings': []}
     return {'path': str(source), 'base_directory': str(base), 'sha256': _digest(content),
             'content': content, 'config': data, 'validation': validation}
 

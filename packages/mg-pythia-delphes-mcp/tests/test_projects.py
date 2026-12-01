@@ -47,6 +47,26 @@ class ProjectTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(validated.structured_content['data']['run']['njobs'], 2)
         self.assertFalse(any(self.root.rglob('manifest.json')))
 
+    async def test_other_model_starter_omits_param_card_and_validation_warns(self):
+        lq = 'import model SM_LQs\ngenerate p p > Xu1 Xu1~\n'
+        mgpd.create_project(self.root / 'source', template='proc')
+        config = (self.root / 'source/config.yml').read_text().replace('import model sm\n', 'import model SM_LQs\n')
+        (self.root / 'source/config.yml').write_text(config)
+        async with self.client(True) as client:
+            created = await client.call_tool('create_project', {'output': 'lq', 'process': lq})
+            self.assertFalse(created.is_error, created)
+            self.assertIn('imports model SM_LQs', created.structured_content['data']['notes'][0])
+            self.assertNotIn('param', mgpd.load_project_config(self.root / 'lq')['cards'])
+            for base, count in (('lq', 0), ('source', 1)):
+                inspected = await client.call_tool('inspect_config', {'path': 'config.yml', 'base_directory': base})
+                validation = inspected.structured_content['data']['validation']
+                self.assertTrue(validation['valid'])
+                self.assertEqual(len(validation['warnings']), count)
+                validated = await client.call_tool('validate_config', {'path': 'config.yml', 'base_directory': base})
+                self.assertFalse(validated.is_error, validated)
+                self.assertEqual(len(validated.structured_content['data']['warnings']), count)
+        self.assertIn('Remove cards.param', validation['warnings'][0])
+
     async def test_copy_and_override_without_changing_source(self):
         mgpd.create_project(self.root / 'source', template='proc', mode='condor', njobs=5, seed=101)
         original = (self.root / 'source/config.yml').read_bytes()

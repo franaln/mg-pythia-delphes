@@ -37,6 +37,23 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
         return Client(StdioServerParameters(command=sys.executable, args=args,
                                             env={'PATH': str(tools) + os.pathsep + os.environ['PATH']}))
 
+    async def test_preparation_reports_bundled_param_card_with_other_model(self):
+        from mgpd.templates import _resource
+        data = self.config()
+        (self.root / 'project/param_card.dat').write_bytes(_resource('cards/param_card.dat').read_bytes())
+        for process, count in (('generate p p > e+ e-', 0), ('import model SM_LQs\ngenerate p p > Xu1 Xu1~', 1)):
+            data.update(process=process)
+            data['cards']['param'] = 'param_card.dat'
+            (self.root / 'project/config.yml').write_text(yaml.safe_dump(data))
+            async with self.client() as client:
+                prepared = await client.call_tool('prepare_production',
+                    {'path': 'config.yml', 'base_directory': 'project', 'output': f'out{count}'})
+            self.assertFalse(prepared.is_error, prepared)
+            warnings = prepared.structured_content['data']['warnings']
+            self.assertEqual(len(warnings), count)
+        self.assertIn('imports model SM_LQs', warnings[0])
+        self.assertFalse((self.root / 'FORBIDDEN_EXECUTION').exists())
+
     def config(self, mode='local-apptainer', scan=False):
         base = self.root / 'project'
         base.mkdir(exist_ok=True)

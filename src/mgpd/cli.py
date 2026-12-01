@@ -17,7 +17,7 @@ from .results import validate_production
 from .recovery import plan_recovery, prepare_recovery
 from .merge import merge_outputs
 from .production_merging import merge_production
-from .config import resolve_run_mode
+from .config import config_warnings, resolve_run_mode
 from .images import list_sif_images, list_docker_images
 from .analysis import plan_analysis, run_analysis, render_analysis, analysis_example, create_analysis_config, DEFAULT_CHUNK_SIZE
 
@@ -348,21 +348,29 @@ def main(argv=None):
                 project = create_project(args.directory, template=args.template or 'proc', **options)
 
             print(f"Created {project['template']} project: {project['directory']}")
+            for note in project.get('notes', []):
+                print(f'Note: {note}')
             print(f"Edit {project['config_path']} and cards/ before running.")
 
             return 0
 
         if args.command == 'validate-config':
             config = load_project_config(args.directory, args.run_mode, args.base_directory)
+            warnings = config_warnings(config)
             if args.json_output:
-                print(json.dumps({'valid': True, 'errors': [], 'config_path': str(project_config_path(args.directory)),
+                print(json.dumps({'valid': True, 'errors': [], 'warnings': warnings,
+                                  'config_path': str(project_config_path(args.directory)),
                                   'mode': config['run'].get('mode', 'local')}, indent=2))
             else:
-                print('Configuration is valid')
+                for warning in warnings:
+                    print(f'Warning: {warning}', file=sys.stderr)
+                print('Configuration is valid' + (f' ({len(warnings)} warning(s))' if warnings else ''))
 
             return 0
 
         if args.command in ('prepare', 'run'):
+            for warning in config_warnings(load_project_config(args.project, args.run_mode, args.base_directory)):
+                print(f'Warning: {warning}', file=sys.stderr)
             production = prepare_project(args.project, args.output, mode=args.run_mode, force=args.force,
                                          base_directory=args.base_directory)
             print(f'Production prepared: {production.output_dir}')
@@ -444,7 +452,7 @@ def main(argv=None):
 
     except (OSError, ValueError, TypeError, yaml.YAMLError, subprocess.CalledProcessError) as exc:
         if args.command == 'validate-config' and args.json_output:
-            print(json.dumps({'valid': False, 'config_path': args.directory, 'errors': [str(exc)]}, indent=2))
+            print(json.dumps({'valid': False, 'config_path': args.directory, 'errors': [str(exc)], 'warnings': []}, indent=2))
         else:
             print(f'Error: {exc}', file=sys.stderr)
         return 1

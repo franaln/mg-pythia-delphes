@@ -5,7 +5,7 @@ from .merge import merge_outputs
 from .production_merging import merge_production, plan_production_merge
 from ._version import __version__
 from .models import PreparedProduction
-from .config import load_config, validate_config, resolve_run_mode
+from .config import config_warnings, load_config, validate_config, resolve_run_mode
 from .preparation import prepare_production
 from .execution import load_prepared_production, execute_production, build_local_command
 from .storage import read_production_manifest
@@ -27,6 +27,7 @@ __all__ = [
     'plan_production_merge',
     'PreparedProduction',
     'load_config',
+    'config_warnings',
     'resolve_run_mode',
     'validate_config',
     'prepare_production',
