@@ -19,6 +19,15 @@ from .condor import parse_condor_job_ids
 from .images import verify_image
 
 
+def describe_job_ids(ids):
+    """'136.0 - 136.3' for one contiguous cluster, otherwise a comma-separated list."""
+    pairs = [tuple(int(part) for part in value.split('.')) for value in ids]
+    if len(pairs) > 1 and all(cluster == pairs[0][0] for cluster, _ in pairs) and \
+            [process for _, process in pairs] == list(range(pairs[0][1], pairs[0][1] + len(pairs))):
+        return f'{ids[0]} - {ids[-1]}'
+    return ', '.join(ids)
+
+
 def build_local_command(run_mode, image, sample, run_dir):
     """Return argv for the same container command used by the CLI."""
 
@@ -112,8 +121,8 @@ def execute_production(production):
                     for job, scheduler_id in zip(manifest['jobs'], ids)
                 ]
                 manifest['state'] = 'submitted'
-                if submitted.stdout:
-                    print(submitted.stdout, end='')
+                # The raw condor_submit output stays in manifest['submission']['stdout'].
+                print(f'Jobs submitted with ids = {describe_job_ids(ids)}')
                 if submitted.stderr:
                     print(submitted.stderr, end='', file=sys.stderr)
             else:

@@ -9,6 +9,7 @@ from unittest.mock import patch
 SCRIPT = 'mgpd'
 from mgpd.cli import main
 from mgpd.condor import condor_ad_status, parse_condor_job_ids, production_status
+from mgpd.execution import describe_job_ids
 from mgpd.storage import write_manifest
 
 
@@ -37,6 +38,12 @@ class CondorStatusTests(unittest.TestCase):
                 parse_condor_job_ids(stdout, 2)
         with self.assertRaisesRegex(ValueError, 'Expected 2'):
             parse_condor_job_ids('12.0', 2)
+
+    def test_submitted_ids_are_described_as_a_range_when_contiguous(self):
+        self.assertEqual(describe_job_ids(['136.0', '136.1', '136.2', '136.3']), '136.0 - 136.3')
+        self.assertEqual(describe_job_ids(['136.0']), '136.0')
+        self.assertEqual(describe_job_ids(['12.0', '12.1', '12.2', '13.0']), '12.0, 12.1, 12.2, 13.0')
+        self.assertEqual(describe_job_ids(['12.0', '12.2']), '12.0, 12.2')
 
     def test_queue_then_history_only_for_missing_ids_and_no_manifest_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:

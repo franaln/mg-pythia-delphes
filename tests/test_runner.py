@@ -1,5 +1,7 @@
 """Regression checks that do not require physics software or a scheduler."""
 import copy
+import io
+from contextlib import redirect_stdout
 import shutil
 import os
 from pathlib import Path
@@ -225,10 +227,14 @@ class RunnerTests(unittest.TestCase):
                 production = prepare_production(config, root / 'production')
                 frozen = {job['run_file']: (Path(production.output_dir) / job['run_file']).read_bytes()
                           for job in production.manifest['jobs'] if 'run_file' in job}
+                printed = io.StringIO()
                 with patch.object(preparation_module, 'allocate_seeds', side_effect=AssertionError('must not reallocate')), \
-                     patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout='123.0 - 123.1\n', stderr='')) as launch:
+                     patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout='123.0 - 123.1\n', stderr='')) as launch, \
+                     redirect_stdout(printed):
                     result = execute_production(production)
                 if mode in ('condor', 'jupiter'):
+                    self.assertIn('Jobs submitted with ids = 123.0 - 123.1\n', printed.getvalue())
+                    self.assertEqual(result['submission']['stdout'], '123.0 - 123.1\n')
                     launch.assert_called_once_with(['condor_submit', '-terse', '-maxjobs', '2', production.submit_file],
                                                    cwd=production.output_dir, capture_output=True, text=True, check=True)
                     self.assertEqual(result['state'], 'submitted')
