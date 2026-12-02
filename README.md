@@ -222,7 +222,8 @@ are not affected and keep the settings they were prepared with.
 ## Gridpacks
 
 A gridpack production runs the survey once and lets every job generate events
-from the resulting grids. It has two separate productions, both Condor only:
+from the resulting grids. It has two separate productions; the event production
+is Condor only, while the gridpack can also be created locally:
 
 1. `run.gridpack: create` with `njobs: 1` and `outputs: [gridpack, log]`. The
    job runs the survey (multicore, see above) and returns
@@ -265,6 +266,19 @@ Pythia8/Delphes step. A job still returns one sample with `nevents` events.
   when that dominates, as for loop-induced processes. Each copy of the gridpack
   takes disk space and memory in the job, and a job needs a slot with at least
   `run.cores` CPUs.
+
+To create the gridpack on the local machine instead (for example on more cores
+than a Condor slot has), use `mode: local-apptainer` or `local-docker` with an
+integer `run.cores` in the creation configuration; without it MadGraph uses the
+image default of one core. The gridpack is left at
+`RUN/Events/run_01/<sample>_gridpack.tar.gz` in the job directory, and
+`mgpd validate-results` checks it. Set `run.gridpack` of the Condor event
+production to that file; there is nothing to extract.
+
+```bash
+mgpd run create.yml -o create-production --mode local-apptainer
+mgpd validate-results create-production
+```
 
 See [example12_gridpack](examples/example12_gridpack). The event production
 records the gridpack's SHA256 and copies it into its inputs, so later changes

@@ -140,8 +140,6 @@ def validate_gridpack(config, outputs):
         if 'gridpack' in outputs:
             raise ValueError('The gridpack output requires run.gridpack: create')
         return None
-    if run.get('mode', 'local') not in CONDOR_MODES:
-        raise ValueError('run.gridpack is only supported in Condor mode')
     if stage == 'create':
         if run.get('njobs', 1) != 1:
             raise ValueError('A gridpack is created by one job per sample: set run.njobs: 1')
@@ -153,6 +151,11 @@ def validate_gridpack(config, outputs):
         if isinstance(cards, dict) and {'madspin', 'pythia', 'delphes'} & set(cards):
             raise ValueError('MadSpin/Pythia8/Delphes cards belong to the gridpack event-production stage')
         return None
+    # Creation also runs locally (one job, e.g. on more cores than a slot);
+    # event production splits into jobs and stays on Condor.
+    if run.get('mode', 'local') not in CONDOR_MODES:
+        raise ValueError('Gridpack event production (run.gridpack: FILE) is only supported in Condor mode; '
+                         'gridpack creation (run.gridpack: create) also runs locally')
     value = run['gridpack']
     if not isinstance(value, str) or not value.strip().endswith(('.tar.gz', '.tgz')):
         raise ValueError("run.gridpack must be 'create' or the path of a gridpack .tar.gz file")

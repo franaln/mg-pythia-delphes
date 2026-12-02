@@ -250,7 +250,7 @@ class GridpackTests(Fixture):
         cases = [self.config(gridpack='create', outputs=['gridpack']),               # several jobs
                  self.config(njobs=1, gridpack='create', outputs=['lhe']),
                  self.config(njobs=1, gridpack='create', outputs=['gridpack', 'root']),
-                 self.config(njobs=1, gridpack='create', outputs=['gridpack'], mode='local-apptainer'),
+                 self.config(gridpack='create', outputs=['gridpack'], mode='local-apptainer'),  # several jobs
                  self.config(njobs=1, outputs=['gridpack'])]
         madspin = self.config(njobs=1, gridpack='create', outputs=['gridpack'])
         madspin['cards']['madspin'] = str(self.root / 'card.dat')
@@ -321,6 +321,65 @@ class GridpackTests(Fixture):
         self.assertEqual(inspect_outputs(files, job), {'gridpack_members': 2})
         with self.assertRaisesRegex(ValueError, 'gridrun'):
             inspect_outputs({'output_gridpack.tar.gz': lambda: bad.open('rb')}, job)
+
+
+class LocalGridpackCreationTests(Fixture):
+    """Stage 1 also runs locally; stage 2 stays on Condor."""
+
+    def local_creation(self, gridpack=True):
+        config = self.config(njobs=1, gridpack='create', outputs=['gridpack', 'log'], mode='local-apptainer', cores=8)
+        production = self.prepare(config)
+        job = production.manifest['jobs'][0]
+        job_dir = Path(production.output_dir) / Path(job['run_file']).parent
+        tools = self.root / 'tools'
+        tools.mkdir(exist_ok=True)
+        fake_gridpack(self.root / 'made.tar.gz')
+        (tools / 'mg5_aMC').write_text(
+            '#!/bin/bash\ncp run.mg5 ../run.mg5.seen\nmkdir -p RUN/Events/run_01 RUN/SubProcesses\n'
+            'echo log > RUN/SubProcesses/survey.log\n'
+            'echo banner > RUN/Events/run_01/run_01_sample_banner.txt\n'
+            + (f'cp {self.root / "made.tar.gz"} RUN/run_01_gridpack.tar.gz\n' if gridpack else ''))
+        (tools / 'mg5_aMC').chmod(0o755)
+        env = dict(os.environ, MG_DIR='/unused', PATH=f"{tools}:{os.environ['PATH']}")
+        result = subprocess.run(['bash', 'run_mgpd_local.sh', 'sample', 'unused'], cwd=job_dir, env=env,
+                                capture_output=True, text=True)
+        return production, job, job_dir, result
+
+    def test_local_creation_is_a_multicore_parton_level_run(self):
+        production, job, job_dir, result = self.local_creation()
+        self.assertEqual(production.manifest['execution']['gridpack'], {'stage': 'create'})
+        self.assertEqual(job['outputs'], ['gridpack', 'log'])
+        run_mg5 = (job_dir / 'run.mg5').read_text()
+        for line in ('set gridpack True', 'shower=OFF', 'set run_mode 2', 'set nb_core 8', 'set iseed = 101'):
+            self.assertIn(line + '\n', run_mg5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = job_dir / 'RUN/Events/run_01'
+        self.assertTrue((events / 'sample_gridpack.tar.gz').is_file())
+        self.assertFalse((job_dir / 'RUN/run_01_gridpack.tar.gz').exists())
+        # Result validation finds and checks the gridpack like a Condor output.
+        from mgpd.results import result_files
+        with result_files(production.output_dir, production.manifest, job) as (files, location, logs):
+            self.assertEqual(location, str(events))
+            self.assertEqual(logs, 1)
+            # Local logs are counted from the run directory (validate_production), not files.
+            self.assertEqual(inspect_outputs(files, dict(job, outputs=['gridpack'])), {'gridpack_members': 2})
+
+    def test_missing_gridpack_warns_and_fails_validation(self):
+        production, job, job_dir, result = self.local_creation(gridpack=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('WARNING: missing gridpack RUN/run_01_gridpack.tar.gz', result.stderr)
+        from mgpd.results import result_files
+        with result_files(production.output_dir, production.manifest, job) as (files, location, logs):
+            with self.assertRaisesRegex(ValueError, 'Expected one gridpack output'):
+                inspect_outputs(files, dict(job, outputs=['gridpack']))
+
+    def test_local_event_production_is_rejected(self):
+        fake_gridpack(self.root / 'gridpack.tar.gz')
+        config = {'run': {'name': 'events', 'mode': 'local-apptainer', 'image': 'mg-pythia-delphes-latest',
+                          'nevents': 10, 'gridpack': str(self.root / 'gridpack.tar.gz'), 'outputs': ['lhe']},
+                  'options': {'seed': 1}}
+        with self.assertRaisesRegex(ValueError, 'Gridpack event production .* only supported in Condor mode'):
+            validate_config(config)
 
 
 class GridpackWorkerTests(unittest.TestCase):

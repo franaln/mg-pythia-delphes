@@ -87,6 +87,16 @@ if [[ " ${outputs:-} " == *" lhco "* ]]; then
     rm -f -- "${temporary_lhco}" || echo "WARNING: could not remove temporary LHCO" >&2
 fi
 
+# Gridpack creation: publish MadGraph's gridpack next to the run's events.
+if [[ " ${outputs:-} " == *" gridpack "* ]]; then
+    if [ -f "${run_dir}/run_01_gridpack.tar.gz" ] &&
+       mv -- "${run_dir}/run_01_gridpack.tar.gz" "${output_dir}/${run_name}_gridpack.tar.gz"; then
+        echo "> Gridpack: ${output_dir}/${run_name}_gridpack.tar.gz"
+    else
+        echo "WARNING: missing gridpack RUN/run_01_gridpack.tar.gz; keeping other requested outputs" >&2
+    fi
+fi
+
 ls "${output_dir}"
 
 echo "Finished running MG+Pythia+Delphes, $(date)"
