@@ -11,7 +11,7 @@ import secrets
 from datetime import datetime, timezone
 import uuid
 from .images import pin_image
-from .templates import create_file_from_template, create_file_from_script_template
+from .templates import _resource, create_file_from_template, create_file_from_script_template
 from .models import MAX_SEED, PreparedProduction
 from .storage import (
     execution_lock,
@@ -20,7 +20,7 @@ from .storage import (
     read_production_manifest,
     write_manifest,
 )
-from .config import (core_options, get_config_options, gridpack_mode,
+from .config import (core_options, get_config_options, gridpack_mode, resolve_gridruns,
                      resolve_container_image, resolve_cores, resolve_run_mode, validate_config)
 
 RUN_MODE_CONDOR_ALIASES = ('condor', 'jupiter')
@@ -36,6 +36,11 @@ def allocate_seeds(seed, count):
     else:
         raise ValueError(f'options.seed must be 0, RANDOM, or an integer from 1 to {MAX_SEED}')
     return [((start - 1 + index) % MAX_SEED) + 1 for index in range(count)]
+
+
+def gridrun_seeds(seed, gridruns):
+    """Seeds of a job's parallel gridruns; the worker derives the same sequence."""
+    return [((seed - 1 + index) % MAX_SEED) + 1 for index in range(gridruns)]
 
 
 def render_seeded_run(text, seed):
@@ -102,8 +107,12 @@ def prepare_gridpack_run_inputs(config, output_dir):
     cores = resolve_cores(config, config['run']['mode'])
     nb_core = 'MGPD_NB_CORE' if cores == 'slot' else (cores or '')
     (run_dir / 'mgpd_mode').write_text('gridpack-run\n')
+    gridruns = resolve_gridruns(config)
+    if gridruns > 1:
+        (run_dir / 'merge_lhe.py').write_bytes(_resource('templates/merge_lhe.py').read_bytes())
     (run_dir / 'gridpack_run.cfg').write_text(
-        f"nevents={config['run'].get('nevents', 10_000)}\nnb_core={nb_core}\n")
+        f"nevents={config['run'].get('nevents', 10_000)}\nnb_core={nb_core}\n"
+        + (f'gridruns={gridruns}\n' if gridruns > 1 else ''))
     return {run_name: str(run_dir)}
 
 
@@ -303,7 +312,11 @@ def prepare_job_plan(config, output_dir, run_dirs, run_mode):
     run_njobs = config['run'].get('njobs', 1)
     run_nevents = config['run'].get('nevents', 10_000)
     run_outputs = config['run'].get('outputs', ['lhe', 'lhco', 'log'])
-    seeds = iter(allocate_seeds(config.get('options', {}).get('seed'), len(run_dirs) * run_njobs))
+    # Each parallel gridrun of a job has its own seed: a job takes a block of
+    # consecutive seeds and is identified by the first (see resolve_gridruns).
+    gridruns = resolve_gridruns(config)
+    block_seeds = allocate_seeds(config.get('options', {}).get('seed'), len(run_dirs) * run_njobs * gridruns)
+    seeds = iter(block_seeds[::gridruns])
 
     planned_jobs = []
     local_dirs = {}
@@ -333,6 +346,7 @@ def prepare_job_plan(config, output_dir, run_dirs, run_mode):
 
             planned_jobs.append({'job_id': job_id, 'sample': sample, 'index': index,
                                  'seed': seed, 'nevents': run_nevents, 'outputs': outputs or ['log'],
+                                 **({'gridrun_seeds': gridrun_seeds(seed, gridruns)} if gridruns > 1 else {}),
                                  **({'run_file': str(seed_path.relative_to(output_dir))} if seed_path is not None else {})})
 
     if local_dirs and run_njobs > 1:

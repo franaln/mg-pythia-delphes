@@ -159,6 +159,7 @@ repeatable sequence; omit it or use `RANDOM` for a random starting point.
 | `options.ecm`, `options.extra` | Centre-of-mass energy in GeV and additional MadGraph commands |
 | `run.cores` | Cores per job: `slot` (Condor default) or an integer; see [Multicore jobs](#multicore-jobs) |
 | `run.gridpack` | `create`, or a gridpack file to produce events from; see [Gridpacks](#gridpacks) |
+| `run.gridruns` | Parallel `gridrun` processes per gridpack event job (default 1); see [Gridpacks](#gridpacks) |
 
 `local` is the default: it selects Apptainer on hostname `jupiter`, Docker
 elsewhere. Choose an image appropriate for that backend; local jobs run
@@ -242,6 +243,29 @@ tar -xzf create-production/output_tt_gridpack_*.tar.gz --wildcards '*_gridpack.t
 mgpd prepare events.yml -o events-production --mode condor
 ```
 
+To use several cores for event generation, set `run.gridruns: N` together
+with an integer `run.cores` of at least N in the event production. Each job then
+runs N `gridrun` processes in parallel, each on its own copy of the gridpack
+with about `nevents`/N events and its own seed, and merges their LHE files (and
+MadSpin-decayed files) with MadGraph's `merge.pl` before a single
+Pythia8/Delphes step. A job still returns one sample with `nevents` events.
+
+- The seeds are frozen in the plan: a job uses N consecutive seeds starting
+  from the seed recorded for it (`gridrun_seeds` in the manifest), so
+  `njobs` × N must not exceed 30080. Recovery reruns the same seeds.
+- Each gridrun reports its own cross-section estimate. `merge.pl` combines
+  them (event-weighted mean, combined uncertainty) and gives every event the
+  new weight, which is correct for `event_norm = average`, the MadGraph
+  default; other conventions in the gridpack's run card fail the job. The
+  job's LHE header is that of the first gridrun. Per-event systematic weights
+  (`use_syst`) are kept as each gridrun wrote them.
+  `merge.pl` refuses estimates that differ by more than 5%, so give each
+  gridrun enough events for a stable estimate.
+- The gain is in the parton-level generation (refine) only, so it matters
+  when that dominates, as for loop-induced processes. Each copy of the gridpack
+  takes disk space and memory in the job, and a job needs a slot with at least
+  `run.cores` CPUs.
+
 See [example12_gridpack](examples/example12_gridpack). The event production
 records the gridpack's SHA256 and copies it into its inputs, so later changes
 to the file do not affect it. Use the same image for both stages.
@@ -249,11 +273,10 @@ to the file do not affect it. Use the same image for both stages.
 Limitations (MadGraph 3.3.2 and 3.5.6):
 
 - Event generation from a gridpack is single-core: `gridrun` forces one core.
-  `run.cores` then only speeds up the Pythia8 shower. If event generation
-  (refine) dominates the run time, as for loop-induced processes, several
-  multicore jobs without a gridpack finish sooner than gridpack jobs.
-- The survey uses fixed gridpack precision (`accuracy 0.01`, 8 iterations),
-  and the cross section recorded in each job comes from that survey.
+  Without `run.gridruns`, `run.cores` only speeds up the Pythia8 shower.
+- The survey uses fixed gridpack precision (`accuracy 0.01`, 8 iterations).
+  The cross section recorded in each job is MadGraph's estimate from that
+  job's own events, so it varies between jobs within its uncertainty.
 - Loop-induced (`[noborn=QCD]`) processes and MLM matching are supported.
 
 ## Status and validation

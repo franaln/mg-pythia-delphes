@@ -80,8 +80,8 @@ def resolve_cores(config, run_mode):
     every CPU of the matched slot, read from the machine ad at match time).
     New Condor preparations default to 'slot': JUPITER slots are static, so a
     job owns its whole slot regardless of request_cpus. Gridpack event
-    generation is single-core in MadGraph; there the cores only parallelize
-    the Pythia8 shower.
+    generation is single-core in MadGraph; there the cores parallelize the
+    Pythia8 shower and any parallel gridruns (see resolve_gridruns).
     """
     run = config['run']
     if 'cores' in run:
@@ -96,6 +96,29 @@ def resolve_cores(config, run_mode):
     elif type(cores) is not int or not 1 <= cores <= MAX_CORES:
         raise ValueError(f"run.cores must be 'slot' or an integer from 1 to {MAX_CORES}")
     return cores
+
+
+def resolve_gridruns(config):
+    """Parallel gridrun processes per gridpack event job (default 1).
+
+    The count is frozen in the plan because it determines the events of each
+    job (each gridrun has its own seed); it therefore needs a fixed integer
+    run.cores of at least that many CPUs rather than the matched slot size.
+    """
+    run = config['run']
+    if 'gridruns' not in run:
+        return 1
+    value = run['gridruns']
+    if type(value) is not int or not 1 <= value <= MAX_CORES:
+        raise ValueError(f'run.gridruns must be an integer from 1 to {MAX_CORES}')
+    if gridpack_mode(config) != 'run':
+        raise ValueError('run.gridruns requires run.gridpack set to a gridpack file')
+    cores = run.get('cores')
+    if value > 1 and (type(cores) is not int or cores < value):
+        raise ValueError(f'run.gridruns: {value} requires an integer run.cores of at least {value}')
+    if value > run.get('nevents', 10_000):
+        raise ValueError('run.gridruns cannot exceed run.nevents')
+    return value
 
 
 def core_options(cores):
@@ -200,6 +223,9 @@ def validate_config(config, base_directory=None):
         raise ValueError(f'Production must contain between 1 and {MAX_SEED} jobs')
     reject_expert_options(config)
     gridpack = validate_gridpack(config, outputs)
+    gridruns = resolve_gridruns(config)
+    if samples * run.get('njobs', 1) * gridruns > MAX_SEED:
+        raise ValueError(f'run.njobs times run.gridruns must not exceed {MAX_SEED} (one seed per gridrun)')
     resolve_cores(config, run.get('mode', 'local'))
     paths = []
     if gridpack is not None:

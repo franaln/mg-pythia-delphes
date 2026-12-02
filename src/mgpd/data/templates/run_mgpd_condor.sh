@@ -77,6 +77,16 @@ else
         check_cpus
         gp_cores=${cpus}
     fi
+    # Optional: parallel gridruns per job, each with its own seed (frozen in the plan).
+    gp_runs=1
+    if grep -q '^gridruns=' gridpack_run.cfg; then
+        gp_runs=$(sed -n 's/^gridruns=\([1-9][0-9]\{0,2\}\)$/\1/p' gridpack_run.cfg)
+        if [ "$(grep -c '^gridruns=' gridpack_run.cfg)" != 1 ] || [ -z "${gp_runs}" ] ||
+           (( gp_runs > gp_nevents )) || [ ! -f merge_lhe.py ]; then
+            echo "ERROR: malformed gridpack_run.cfg (gridruns)" >&2
+            exit 1
+        fi
+    fi
 fi
 rm "${input_file}"
 ls
@@ -100,6 +110,79 @@ if [ -z ${MG_DIR+x} ] ; then
     source /setup_mg_pythia_delphes.sh
 fi
 
+# MadGraph runs gridpack event generation on one core, so run_parallel_gridruns
+# starts gridruns copies of the gridpack, each with nevents/gridruns events and
+# its own seed (job seed + i, as frozen in the plan), and merges their LHE files
+# (and MadSpin-decayed LHE files) into the first copy before the shower, with
+# the gridpack's merge.pl (each gridrun has its own cross-section estimate). The
+# first copy uses the job seed, so its directories keep their usual names.
+# Failures return the gridrun logs and events for diagnosis.
+extra_log_paths=()
+gridruns_failed() {
+    echo "ERROR: $1; preserving the gridrun logs and events for diagnosis" >&2
+    tar -czf "${output_file}" gridpack*/madevent/Events gridpack/madevent/Cards cards gridpack_run.cfg gridrun_*.log
+    exit 1
+}
+run_parallel_gridruns() {
+    local i dir nevents_i seed_i failed=0 merged_runs=() decayed_runs=() pids=()
+    echo "INFO: Running ${gp_runs} parallel gridruns of ${gp_nevents} events in total"
+    for (( i = 1; i < gp_runs; i++ )); do
+        cp -a gridpack "gridpack_${i}" || exit 1
+    done
+    for (( i = 0; i < gp_runs; i++ )); do
+        dir=gridpack
+        (( i > 0 )) && dir=gridpack_${i}
+        nevents_i=$(( gp_nevents / gp_runs + (i < gp_nevents % gp_runs ? 1 : 0) ))
+        seed_i=$(( (seed - 1 + i) % 30080 + 1 ))
+        echo "  gridrun ${i}: ${nevents_i} events, seed ${seed_i}, log gridrun_${i}.log"
+        (cd "${dir}" &&
+         export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
+         ./madevent/bin/gridrun "${nevents_i}" "${seed_i}" 1) > "gridrun_${i}.log" 2>&1 < /dev/null &
+        pids+=($!)
+        extra_log_paths+=("${job_dir}/gridrun_${i}.log")
+        (( i > 0 )) && extra_log_paths+=("${job_dir}/${dir}/madevent")
+    done
+    for (( i = 0; i < gp_runs; i++ )); do
+        if ! wait "${pids[$i]}"; then
+            echo "ERROR: gridrun ${i} failed (see gridrun_${i}.log)" >&2
+            failed=1
+        fi
+    done
+    for (( i = 0; i < gp_runs; i++ )); do
+        echo "----- gridrun ${i} -----"
+        cat "gridrun_${i}.log"
+    done
+    echo "----- end of gridruns -----"
+    if (( failed )); then
+        gridruns_failed "running the gridpack failed"
+    fi
+    for (( i = 0; i < gp_runs; i++ )); do
+        dir=${job_dir}/gridpack
+        (( i > 0 )) && dir=${job_dir}/gridpack_${i}
+        seed_i=$(( (seed - 1 + i) % 30080 + 1 ))
+        if [ ! -f "${dir}/madevent/Events/GridRun_${seed_i}/unweighted_events.lhe.gz" ]; then
+            gridruns_failed "gridrun ${i} produced no events in Events/GridRun_${seed_i}"
+        fi
+        merged_runs+=("${dir}/madevent/Events/GridRun_${seed_i}/unweighted_events.lhe.gz")
+        if [ -f cards/madspin_card.dat ]; then
+            check_madspin "${dir}/madevent/Events/GridRun_${seed_i}_decayed_1" \
+                gridpack*/madevent/Events gridpack/madevent/Cards cards gridpack_run.cfg gridrun_*.log
+            decayed_runs+=("${dir}/madevent/Events/GridRun_${seed_i}_decayed_1/unweighted_events.lhe.gz")
+        fi
+    done
+    echo "INFO: Merging the LHE files of ${gp_runs} gridruns"
+    python3 merge_lhe.py merged.lhe.gz "${gp_nevents}" "${run_dir}/bin/internal/merge.pl" "${merged_runs[@]}" &&
+        mv -- merged.lhe.gz "${merged_runs[0]}" || gridruns_failed "merging the gridrun events failed"
+    if [ "${#decayed_runs[@]}" -gt 0 ]; then
+        python3 merge_lhe.py merged.lhe.gz "${gp_nevents}" "${run_dir}/bin/internal/merge.pl" "${decayed_runs[@]}" &&
+            mv -- merged.lhe.gz "${decayed_runs[0]}" || gridruns_failed "merging the decayed gridrun events failed"
+    fi
+    # Keep the other copies' logs; their events are now in the first copy.
+    for (( i = 1; i < gp_runs; i++ )); do
+        rm -rf -- "gridpack_${i}/madevent/Events/"GridRun_* || exit 1
+    done
+}
+
 if [ "${mgpd_mode}" = gridpack-run ]; then
     # Stage 2: generate from the frozen gridpack (single-core in MadGraph),
     # then shower/simulate inside its process directory.
@@ -120,16 +203,20 @@ if [ "${mgpd_mode}" = gridpack-run ]; then
         # Later entries override earlier ones; used by the Pythia8 shower.
         printf '\nrun_mode = 2\nnb_core = %s\n' "${gp_cores}" >> "${run_dir}/Cards/me5_configuration.txt" || exit 1
     fi
-    if ! (cd gridpack &&
-          export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
-          ./madevent/bin/gridrun "${gp_nevents}" "${seed}" 1); then
-        echo "ERROR running the gridpack; preserving working directory for diagnosis" >&2
-        exit 1
-    fi
     base_dir_name=GridRun_${seed}
-    if [ ! -f "${run_dir}/Events/${base_dir_name}/unweighted_events.lhe.gz" ]; then
-        echo "ERROR: gridpack produced no events in Events/${base_dir_name}" >&2
-        exit 1
+    if (( gp_runs == 1 )); then
+        if ! (cd gridpack &&
+              export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
+              ./madevent/bin/gridrun "${gp_nevents}" "${seed}" 1); then
+            echo "ERROR running the gridpack; preserving working directory for diagnosis" >&2
+            exit 1
+        fi
+        if [ ! -f "${run_dir}/Events/${base_dir_name}/unweighted_events.lhe.gz" ]; then
+            echo "ERROR: gridpack produced no events in Events/${base_dir_name}" >&2
+            exit 1
+        fi
+    else
+        run_parallel_gridruns
     fi
     output_dir_name=${base_dir_name}
     if [ -f cards/madspin_card.dat ]; then
@@ -229,7 +316,7 @@ fi
 if [[ "${outputs}" =~ "log" ]]; then
     output_file_logs=${output_name}_logs.tar
     if (set -o pipefail
-        find "${run_dir}" -iname '*.log' -print0 |
+        find "${run_dir}" "${extra_log_paths[@]}" -iname '*.log' -print0 |
             tar -cvf "${output_dir}/${output_file_logs}.pending" --null -T -
        ) && mv -- "${output_dir}/${output_file_logs}.pending" "${output_dir}/${output_file_logs}"; then
         all_output_files+=("${output_file_logs}")

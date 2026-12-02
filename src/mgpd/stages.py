@@ -28,6 +28,7 @@ SIGNALS = [
     ('event_generation', 'start', r'INFO: Refine results to .*'),
     ('event_generation', 'start', r'INFO: Generating [\d.]+ unweighted events\.'),
     ('event_generation', 'start', r'generate \d+ events'),  # gridrun
+    ('event_generation', 'start', r'INFO: Running \d+ parallel gridruns of \d+ events in total'),
     ('event_generation', 'done', r'INFO: End Parton'),
     ('gridpack_creation', 'start', r'create_gridpack'),
     ('gridpack_creation', 'start', r'INFO: Creating gridpack'),
