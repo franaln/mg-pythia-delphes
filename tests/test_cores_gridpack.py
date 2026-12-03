@@ -245,6 +245,49 @@ class GridpackTests(Fixture):
             self.assertNotIn(text, run_mg5)
         self.assertIn('set gridpack True', run_mg5)
 
+    def test_creation_drops_survey_logs_unless_keep_log_is_chosen(self):
+        def created(run_card='', extra=None):
+            (self.root / 'run_card.dat').write_text(run_card)
+            config = self.config(njobs=1, gridpack='create', outputs=['gridpack', 'log'])
+            if extra:
+                config['options']['extra'] = extra
+            name = f'production{len(list(self.root.glob("production*")))}'
+            return read_member(Path(self.prepare(config, name).output_dir) / 'run_sample.tar.gz', 'run.mg5')
+
+        self.assertIn('set gridpack True\nset keep_log none\n', created())
+        self.assertIn('set keep_log none\n', created('#  normal = keep_log ! commented out\n'))
+        for card in ('  normal = keep_log ! keep the survey logs\n', 'debug=keep_log\n'):
+            with self.subTest(card=card):
+                self.assertNotIn('keep_log', created(card))
+        run_mg5 = created(extra='set keep_log minimal')
+        self.assertIn('set keep_log minimal', run_mg5)
+        self.assertNotIn('set keep_log none', run_mg5)
+
+    def test_input_directory_creation_respects_its_keep_log(self):
+        for card, expected in (('', True), ('  debug = keep_log\n', False)):
+            with self.subTest(card=card):
+                source = self.root / f'input{int(expected)}'
+                (source / 'Cards').mkdir(parents=True)
+                (source / 'Cards' / 'run_card.dat').write_text(card)
+                (source / 'run.mg5').write_text('generate p p > e+ e-\noutput RUN\nlaunch RUN\n'
+                                                'Cards/run_card.dat\ndone\n')
+                config = self.config(njobs=1, gridpack='create', outputs=['gridpack'])
+                del config['process'], config['cards']
+                config['input_dir'] = str(source)
+                run_mg5 = read_member(Path(self.prepare(config, f'production_input{int(expected)}').output_dir)
+                                      / 'run_sample.tar.gz', 'run.mg5')
+                self.assertEqual('set keep_log none' in run_mg5, expected)
+
+    def test_event_production_does_not_set_keep_log(self):
+        production = self.prepare(self.gridpack_config())
+        run_dir = Path(production.output_dir)
+        texts = [read_member(path, name) for path in run_dir.glob('*.tar.gz')
+                 for name in archive_members(path) if name.endswith(('.mg5', '.cfg'))]
+        self.assertTrue(texts)
+        self.assertFalse(any('keep_log' in text for text in texts))
+        plain = self.prepare(self.config(), 'plain')
+        self.assertNotIn('keep_log', read_member(Path(plain.output_dir) / 'run_sample.tar.gz', 'run.mg5'))
+
     def test_invalid_creation_settings_are_rejected(self):
         (self.root / 'card.dat').write_text('')
         cases = [self.config(gridpack='create', outputs=['gridpack']),               # several jobs

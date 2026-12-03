@@ -64,6 +64,24 @@ LAUNCH = re.compile(r'^\s*launch(\s|$)')
 SAVE_CORE_OPTIONS = 'save options RUN/Cards/me5_configuration.txt run_mode nb_core'
 
 
+RUN_CARD_KEEP_LOG = re.compile(r'^[ \t]*[^#!\s][^=\n]*=[ \t]*keep_log\b', re.MULTILINE)
+
+
+def gridpack_keep_log_options(run_cards, commands):
+    """'set keep_log none' for gridpack creation unless the user chose keep_log.
+
+    The survey logs are not read by gridrun, but MadGraph packs every
+    channel's log twice; for loop-induced processes they can be most of the
+    gridpack (18.9 of 19.2 GB unpacked in a real gg > hh(j) case). An explicit
+    keep_log in a run card or in the MadGraph commands is left as given.
+    """
+    if any(RUN_CARD_KEEP_LOG.search(text) for text in run_cards):
+        return []
+    if any(re.search(r'\bkeep_log\b', command) for command in commands):
+        return []
+    return ['set keep_log none']
+
+
 def insert_before_launch(text, commands):
     """Insert MadGraph interface options before the first launch command."""
     if not commands:
@@ -175,6 +193,8 @@ def prepare_sample_inputs(config, output_dir):
             options += get_config_options(config)
             if stage == 'create':
                 options.append('set gridpack True')
+                run_cards = [path.read_text(errors='replace') for path in sorted(run_dir.rglob('*run_card*.dat'))]
+                options += gridpack_keep_log_options(run_cards, options + [run_mg5_str])
                 run_mg5_str = gridpack_creation_run(run_mg5_str)
             run_mg5_str = insert_before_launch(run_mg5_str, cores + ([SAVE_CORE_OPTIONS] if cores else []))
 
@@ -267,6 +287,8 @@ def prepare_sample_inputs(config, output_dir):
         mg_core_options = cores
         if stage == 'create':
             config_options.append('set gridpack True')
+            run_cards = [Path(config_cards['run']).read_text(errors='replace')] if 'run' in config_cards else []
+            config_options += gridpack_keep_log_options(run_cards, config_options + [process_str])
 
         if 'set run_card custom_fcts /local/user_cuts.f' in config_options:
             # copy user cut module to each run dir

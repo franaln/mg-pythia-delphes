@@ -229,6 +229,10 @@ is Condor only, while the gridpack can also be created locally:
    job runs the survey (multicore, see above) and returns
    `output_<sample>_<cluster>_0_gridpack.tar.gz`. Do not give MadSpin, Pythia8
    or Delphes cards here: MadGraph cannot create a gridpack with a MadSpin card.
+   mgpd adds `set keep_log none`, so MadGraph leaves the survey logs (not
+   needed to generate events, but packed twice per channel and often most of
+   a loop-induced gridpack) out of the gridpack. A `keep_log` line in the run
+   card or `options.extra` is respected instead.
 2. `run.gridpack: path/to/..._gridpack.tar.gz` for the event production. Give
    only `nevents`, `njobs`, `outputs`, `options.seed` and optional
    `cards.madspin`, `cards.pythia`, `cards.delphes`: the process and the run and

@@ -133,7 +133,11 @@ survey time.
 
 Gridpacks keep each channel's survey log twice (`G<n>/default_log.txt` and
 `run_01_log.txt`). With the OneLOop messages above these can reach gigabytes,
-and every event job transfers and unpacks them.
+and every event job transfers and unpacks them. The hidden run-card parameter `keep_log` (`none`, `minimal`,
+`normal` default, `debug`) controls this: with `none` MadGraph deletes the
+logs when storing the run, so none reach the gridpack (they are still written
+while the survey runs). mgpd adds `set keep_log none` to gridpack creations
+unless the run card or `options.extra` sets `keep_log`.
 
 ## Where the time goes: CPU, not disk
 
