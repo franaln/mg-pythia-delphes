@@ -5,6 +5,8 @@ User instructions are in [README.md](README.md), the
 This guide covers environment setup, tests, releases, shared deployment and
 container builds. Roadmaps, implementation notes and historical test results
 belong in the local, untracked `development.md`.
+How MadGraph itself proceeds (stages, survey iterations, gridpacks, cores) is
+summarised in [docs/madgraph-internals.md](docs/madgraph-internals.md).
 
 Run commands from the repository root unless stated otherwise. Use new output
 directories for tests. Commands with `--execute` run real work; automated unit
