@@ -450,6 +450,30 @@ class GridpackTests(Fixture):
 class LocalGridpackCreationTests(Fixture):
     """Stage 1 also runs locally; stage 2 stays on Condor."""
 
+    def setUp(self):
+        super().setUp()
+        # Outside JUPITER unless a test says otherwise (see the core cap below).
+        patcher = patch('mgpd.config.on_jupiter', return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_jupiter_caps_local_creation_at_six_cores(self):
+        def creation(**run):
+            return self.config(njobs=1, gridpack='create', outputs=['gridpack'], **run)
+
+        with patch('mgpd.config.on_jupiter', return_value=True):
+            for mode in ('local-apptainer', 'local-docker', 'local'):
+                with self.subTest(mode=mode):
+                    with self.assertRaisesRegex(ValueError, 'at most 6 cores'):
+                        validate_config(creation(mode=mode, cores=7))
+            validate_config(creation(mode='local-apptainer', cores=6))
+            # Condor creations and other local runs are not capped.
+            validate_config(creation(mode='condor', cores=8))
+            validate_config(self.config(mode='local-apptainer', cores=8, njobs=1))
+            with self.assertRaisesRegex(ValueError, 'at most 6 cores'):
+                self.prepare(creation(mode='local-apptainer', cores=12))
+        validate_config(creation(mode='local-apptainer', cores=8))  # other machines
+
     def local_creation(self, gridpack=True):
         config = self.config(njobs=1, gridpack='create', outputs=['gridpack', 'log'], mode='local-apptainer', cores=8)
         production = self.prepare(config)

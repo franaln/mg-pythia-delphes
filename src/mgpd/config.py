@@ -9,12 +9,16 @@ from .images import apptainer_reference, docker_reference
 from .templates import _resource
 
 
+def on_jupiter():
+    """True on the JUPITER login node (short hostname 'jupiter')."""
+    return socket.gethostname().lower().rstrip('.').split('.')[0] == 'jupiter'
+
+
 def resolve_run_mode(mode):
     """Resolve only the local alias; explicit backends are preserved."""
     if mode != 'local':
         return mode
-    hostname = socket.gethostname().lower().rstrip('.').split('.')[0]
-    return 'local-apptainer' if hostname == 'jupiter' else 'local-docker'
+    return 'local-apptainer' if on_jupiter() else 'local-docker'
 
 
 def get_config_options(config):
@@ -60,6 +64,9 @@ def reject_expert_options(config):
 
 
 MAX_CORES = 256
+# The JUPITER login node has 6 physical cores (12 with hyperthreading) shared by
+# every user; a local gridpack creation there may use at most this many.
+JUPITER_LOCAL_GRIDPACK_MAX_CORES = 6
 CONDOR_MODES = ('condor', 'jupiter')
 GRIDPACK_OUTPUTS = ('gridpack', 'log')
 
@@ -95,6 +102,10 @@ def resolve_cores(config, run_mode):
             raise ValueError("run.cores: slot is only available in Condor mode; use an integer locally")
     elif type(cores) is not int or not 1 <= cores <= MAX_CORES:
         raise ValueError(f"run.cores must be 'slot' or an integer from 1 to {MAX_CORES}")
+    elif (cores > JUPITER_LOCAL_GRIDPACK_MAX_CORES and gridpack_mode(config) == 'create'
+          and resolve_run_mode(run_mode) not in CONDOR_MODES and on_jupiter()):
+        raise ValueError(f'run.cores: a local gridpack creation on jupiter may use at most '
+                         f'{JUPITER_LOCAL_GRIDPACK_MAX_CORES} cores (the login node is shared)')
     return cores
 
 

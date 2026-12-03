@@ -282,7 +282,8 @@ Pythia8/Delphes step. A job still returns one sample with `nevents` events.
 To create the gridpack on the local machine instead (for example on more cores
 than a Condor slot has), use `mode: local-apptainer` or `local-docker` with an
 integer `run.cores` in the creation configuration; without it MadGraph uses the
-image default of one core. The gridpack is left at
+image default of one core. On the JUPITER login node, shared by all users and
+with 6 physical cores, `run.cores` may be at most 6 for a local creation. The gridpack is left at
 `RUN/Events/run_01/<sample>_gridpack.tar.gz` in the job directory, and
 `mgpd validate-results` checks it. Set `run.gridpack` of the Condor event
 production to that file; there is nothing to extract.
