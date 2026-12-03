@@ -129,12 +129,14 @@ inside the Fortran integrator; `survey_splitting` does not apply.
 Splitting further trades some extra total CPU for shorter wall time. It helps
 when the active channels are fewer than the cores, typically the tail of the
 survey, where a single hard channel (even a tiny fraction of σ) can set the
-survey time.
+survey time. mgpd therefore sets `survey_splitting` to the job's core count
+whenever more than one core is used, unless the run card or `options.extra`
+sets it.
 
 Gridpacks keep each channel's survey log twice (`G<n>/default_log.txt` and
 `run_01_log.txt`). With the OneLOop messages above these can reach gigabytes,
-and every event job transfers and unpacks them. The hidden run-card parameter `keep_log` (`none`, `minimal`,
-`normal` default, `debug`) controls this: with `none` MadGraph deletes the
+and every event job transfers and unpacks them. The hidden run-card parameter
+`keep_log` (`none`, `minimal`, `normal` default, `debug`) controls this: with `none` MadGraph deletes the
 logs when storing the run, so none reach the gridpack (they are still written
 while the survey runs). mgpd adds `set keep_log none` to gridpack creations
 unless the run card or `options.extra` sets `keep_log`.

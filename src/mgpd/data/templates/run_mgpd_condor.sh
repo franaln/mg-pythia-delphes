@@ -58,11 +58,17 @@ if [ "${mgpd_mode}" != gridpack-run ]; then
     mv -- run.mg5.tmp run.mg5 || exit 1
     if grep -q 'MGPD_NB_CORE' run.mg5; then
         check_cpus
-        if [ "$(grep -c 'MGPD_NB_CORE' run.mg5)" != 1 ] || [ "$(grep -c '^set nb_core MGPD_NB_CORE$' run.mg5)" != 1 ]; then
-            echo "ERROR: expected exactly one command: set nb_core MGPD_NB_CORE" >&2
+        # One nb_core command, at most one survey_splitting command, nothing else.
+        n_all=$(grep -c 'MGPD_NB_CORE' run.mg5)
+        n_core=$(grep -c '^set nb_core MGPD_NB_CORE$' run.mg5)
+        n_split=$(grep -c '^set survey_splitting MGPD_NB_CORE$' run.mg5)
+        if [ "${n_core}" != 1 ] || [ "${n_split}" -gt 1 ] || [ "${n_all}" != $((n_core + n_split)) ]; then
+            echo "ERROR: expected exactly one command: set nb_core MGPD_NB_CORE" \
+                 "(and at most one: set survey_splitting MGPD_NB_CORE)" >&2
             exit 1
         fi
-        sed "s/^set nb_core MGPD_NB_CORE$/set nb_core ${cpus}/" run.mg5 > run.mg5.tmp || exit 1
+        sed -e "s/^set nb_core MGPD_NB_CORE$/set nb_core ${cpus}/" \
+            -e "s/^set survey_splitting MGPD_NB_CORE$/set survey_splitting ${cpus}/" run.mg5 > run.mg5.tmp || exit 1
         mv -- run.mg5.tmp run.mg5 || exit 1
     fi
 else

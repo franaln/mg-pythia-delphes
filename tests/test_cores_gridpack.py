@@ -205,6 +205,87 @@ class WorkerCoresTests(unittest.TestCase):
                 self.assertIn('ERROR:', result.stderr)
                 self.assertFalse((root / 'actual.mg5').exists())
 
+    def test_slot_cpus_also_set_the_survey_splitting(self):
+        text = 'set nb_core MGPD_NB_CORE\nset survey_splitting MGPD_NB_CORE\nset iseed = XXXX\ndone\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.run_worker(root, text, '4')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'actual.mg5').read_text(),
+                             'set nb_core 4\nset survey_splitting 4\nset iseed = 17\ndone\n')
+        bad = ['set survey_splitting MGPD_NB_CORE\nset iseed = XXXX\ndone\n',            # no nb_core
+               text.replace('done', 'set survey_splitting MGPD_NB_CORE\ndone'),         # twice
+               text.replace('done', 'set foo MGPD_NB_CORE\ndone')]                      # other use
+        for case in bad:
+            with self.subTest(text=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = self.run_worker(root, case, '4')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('ERROR:', result.stderr)
+                self.assertFalse((root / 'actual.mg5').exists())
+
+
+class SurveySplittingTests(Fixture):
+    def run_mg5(self, run_card='', extra=None, **run):
+        (self.root / 'run_card.dat').write_text(run_card)
+        config = self.config(**run)
+        if extra:
+            config['options']['extra'] = extra
+        name = f'production{len(list(self.root.glob("production*")))}'
+        directory = Path(self.prepare(config, name).output_dir)
+        if (directory / 'run_sample.tar.gz').exists():  # Condor inputs are archived
+            return read_member(directory / 'run_sample.tar.gz', 'run.mg5')
+        run_files = sorted(directory.rglob('run.mg5'))  # local runs keep a directory
+        self.assertTrue(run_files)
+        return run_files[0].read_text()
+
+    def test_survey_is_split_into_as_many_jobs_as_cores(self):
+        slot = self.run_mg5()
+        self.assertIn('\nset survey_splitting MGPD_NB_CORE\n', slot)
+        # A launch option: after launch, not with the interface core options.
+        self.assertGreater(slot.index('set survey_splitting'), slot.index('launch RUN'))
+        self.assertIn('\nset survey_splitting 3\n', self.run_mg5(cores=3))
+        created = self.run_mg5(cores=4, njobs=1, gridpack='create', outputs=['gridpack'])
+        self.assertIn('\nset survey_splitting 4\n', created)
+
+    def test_one_core_or_image_default_keeps_madgraph_splitting(self):
+        self.assertNotIn('survey_splitting', self.run_mg5(cores=1))
+        self.assertNotIn('survey_splitting', self.run_mg5(mode='local-apptainer'))
+
+    def test_user_choice_is_respected(self):
+        self.assertIn('set survey_splitting MGPD_NB_CORE', self.run_mg5('# 2 = survey_splitting\n'))
+        for card in ('  2 = survey_splitting ! hidden parameter\n', '6=survey_splitting\n'):
+            with self.subTest(card=card):
+                self.assertNotIn('survey_splitting', self.run_mg5(card))
+        run_mg5 = self.run_mg5(extra='set survey_splitting 2', cores=8)
+        self.assertIn('set survey_splitting 2', run_mg5)
+        self.assertNotIn('set survey_splitting 8', run_mg5)
+
+    def test_input_directory_runs_respect_their_run_card(self):
+        for card, expected in (('', True), ('  2 = survey_splitting\n', False)):
+            with self.subTest(card=card):
+                source = self.root / f'input{int(expected)}'
+                (source / 'Cards').mkdir(parents=True)
+                (source / 'Cards' / 'run_card.dat').write_text(card)
+                (source / 'run.mg5').write_text('generate g g > h h [noborn=QCD]\noutput RUN\nlaunch RUN\n'
+                                                'Cards/run_card.dat\ndone\n')
+                config = self.config(cores=4)
+                del config['process'], config['cards']
+                config['input_dir'] = str(source)
+                run_mg5 = read_member(Path(self.prepare(config, f'production_input{int(expected)}').output_dir)
+                                      / 'run_sample.tar.gz', 'run.mg5')
+                self.assertEqual('set survey_splitting 4' in run_mg5, expected)
+
+    def test_gridpack_event_production_does_not_split(self):
+        fake_gridpack(self.root / 'gridpack.tar.gz')
+        config = self.config(gridpack=str(self.root / 'gridpack.tar.gz'), cores=4)
+        del config['process'], config['cards']
+        directory = Path(self.prepare(config).output_dir)
+        texts = [read_member(path, name) for path in directory.glob('*.tar.gz')
+                 for name in archive_members(path) if name.endswith(('.mg5', '.cfg'))]
+        self.assertTrue(texts)
+        self.assertFalse(any('survey_splitting' in text for text in texts))
+
 
 class GridpackTests(Fixture):
     def gridpack_config(self, **run):

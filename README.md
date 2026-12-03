@@ -213,6 +213,14 @@ preparations therefore also write both values into the process configuration
 (`save options RUN/Cards/me5_configuration.txt run_mode nb_core` before
 `launch`). Without it, channels run one at a time whatever `nb_core` says.
 
+For loop-induced processes (`[noborn=QCD]`) MadGraph splits each survey
+iteration of a channel into only `int(sqrt(nb_core))` jobs, so when one or two
+slow channels are left most cores sit idle. With more than one core, mgpd adds
+`set survey_splitting` with the core count (`slot` uses the slot's CPUs), so
+those channels use every core, for slightly more total CPU. Other processes
+ignore it. A `survey_splitting` line in the run card or `options.extra` is
+respected instead.
+
 The former `expert` block (`expert.mode`, `expert.ncores`) has been removed;
 preparation and validation reject it with the `run.cores` replacement. Remove
 the block to use the slot default, or replace `mode: multi` + `ncores: N`

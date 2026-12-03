@@ -64,7 +64,11 @@ LAUNCH = re.compile(r'^\s*launch(\s|$)')
 SAVE_CORE_OPTIONS = 'save options RUN/Cards/me5_configuration.txt run_mode nb_core'
 
 
-RUN_CARD_KEEP_LOG = re.compile(r'^[ \t]*[^#!\s][^=\n]*=[ \t]*keep_log\b', re.MULTILINE)
+def user_sets_run_card(name, run_cards, commands):
+    """True when a run card line (value = name) or a MadGraph command sets name."""
+    card_line = re.compile(r'^[ \t]*[^#!\s][^=\n]*=[ \t]*' + name + r'\b', re.MULTILINE)
+    return (any(card_line.search(text) for text in run_cards)
+            or any(re.search(r'\b' + name + r'\b', command) for command in commands))
 
 
 def gridpack_keep_log_options(run_cards, commands):
@@ -75,11 +79,24 @@ def gridpack_keep_log_options(run_cards, commands):
     gridpack (18.9 of 19.2 GB unpacked in a real gg > hh(j) case). An explicit
     keep_log in a run card or in the MadGraph commands is left as given.
     """
-    if any(RUN_CARD_KEEP_LOG.search(text) for text in run_cards):
-        return []
-    if any(re.search(r'\bkeep_log\b', command) for command in commands):
+    if user_sets_run_card('keep_log', run_cards, commands):
         return []
     return ['set keep_log none']
+
+
+def survey_splitting_options(cores, run_cards, commands):
+    """'set survey_splitting <cores>' unless the user chose survey_splitting.
+
+    For loop-induced processes MadGraph splits each survey iteration of a
+    channel into int(sqrt(nb_core)) jobs in multicore mode, so the tail of the
+    survey, where one or two hard channels are left, keeps most cores idle.
+    Splitting into as many jobs as cores keeps them busy, for a little extra
+    total CPU. Other processes ignore the parameter. 'slot' becomes the
+    MGPD_NB_CORE placeholder that the Condor wrapper fills with the slot CPUs.
+    """
+    if cores is None or cores == 1 or user_sets_run_card('survey_splitting', run_cards, commands):
+        return []
+    return ['set survey_splitting ' + ('MGPD_NB_CORE' if cores == 'slot' else str(cores))]
 
 
 def insert_before_launch(text, commands):
@@ -141,7 +158,8 @@ def prepare_sample_inputs(config, output_dir):
     stage = gridpack_mode(config)
     if stage == 'run':
         return prepare_gridpack_run_inputs(config, output_dir)
-    cores = core_options(resolve_cores(config, config['run'].get('mode', 'local')))
+    resolved_cores = resolve_cores(config, config['run'].get('mode', 'local'))
+    cores = core_options(resolved_cores)
 
     # Inputs
     run_name = config['run']['name']
@@ -191,9 +209,10 @@ def prepare_sample_inputs(config, output_dir):
             ]
 
             options += get_config_options(config)
+            run_cards = [path.read_text(errors='replace') for path in sorted(run_dir.rglob('*run_card*.dat'))]
+            options += survey_splitting_options(resolved_cores, run_cards, options + [run_mg5_str])
             if stage == 'create':
                 options.append('set gridpack True')
-                run_cards = [path.read_text(errors='replace') for path in sorted(run_dir.rglob('*run_card*.dat'))]
                 options += gridpack_keep_log_options(run_cards, options + [run_mg5_str])
                 run_mg5_str = gridpack_creation_run(run_mg5_str)
             run_mg5_str = insert_before_launch(run_mg5_str, cores + ([SAVE_CORE_OPTIONS] if cores else []))
@@ -285,9 +304,10 @@ def prepare_sample_inputs(config, output_dir):
 
         config_options = get_config_options(config)
         mg_core_options = cores
+        run_cards = [Path(config_cards['run']).read_text(errors='replace')] if 'run' in config_cards else []
+        config_options += survey_splitting_options(resolved_cores, run_cards, config_options + [process_str])
         if stage == 'create':
             config_options.append('set gridpack True')
-            run_cards = [Path(config_cards['run']).read_text(errors='replace')] if 'run' in config_cards else []
             config_options += gridpack_keep_log_options(run_cards, config_options + [process_str])
 
         if 'set run_card custom_fcts /local/user_cuts.f' in config_options:
