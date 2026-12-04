@@ -457,7 +457,7 @@ class LocalGridpackCreationTests(Fixture):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_jupiter_caps_local_creation_at_six_cores(self):
+    def test_jupiter_caps_local_runs_at_six_cores(self):
         def creation(**run):
             return self.config(njobs=1, gridpack='create', outputs=['gridpack'], **run)
 
@@ -466,13 +466,17 @@ class LocalGridpackCreationTests(Fixture):
                 with self.subTest(mode=mode):
                     with self.assertRaisesRegex(ValueError, 'at most 6 cores'):
                         validate_config(creation(mode=mode, cores=7))
+                    with self.assertRaisesRegex(ValueError, 'at most 6 cores'):
+                        validate_config(self.config(mode=mode, cores=7, njobs=1))
             validate_config(creation(mode='local-apptainer', cores=6))
-            # Condor creations and other local runs are not capped.
+            validate_config(self.config(mode='local-apptainer', cores=6, njobs=1))
+            # Condor jobs run on the worker nodes, not on the login node.
             validate_config(creation(mode='condor', cores=8))
-            validate_config(self.config(mode='local-apptainer', cores=8, njobs=1))
+            validate_config(self.config(mode='condor', cores=8, njobs=1))
             with self.assertRaisesRegex(ValueError, 'at most 6 cores'):
                 self.prepare(creation(mode='local-apptainer', cores=12))
         validate_config(creation(mode='local-apptainer', cores=8))  # other machines
+        validate_config(self.config(mode='local-apptainer', cores=8, njobs=1))
 
     def local_creation(self, gridpack=True):
         config = self.config(njobs=1, gridpack='create', outputs=['gridpack', 'log'], mode='local-apptainer', cores=8)

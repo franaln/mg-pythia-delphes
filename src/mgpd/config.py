@@ -65,8 +65,8 @@ def reject_expert_options(config):
 
 MAX_CORES = 256
 # The JUPITER login node has 6 physical cores (12 with hyperthreading) shared by
-# every user; a local gridpack creation there may use at most this many.
-JUPITER_LOCAL_GRIDPACK_MAX_CORES = 6
+# every user; a local run there may use at most this many.
+JUPITER_LOCAL_MAX_CORES = 6
 CONDOR_MODES = ('condor', 'jupiter')
 GRIDPACK_OUTPUTS = ('gridpack', 'log')
 
@@ -102,10 +102,10 @@ def resolve_cores(config, run_mode):
             raise ValueError("run.cores: slot is only available in Condor mode; use an integer locally")
     elif type(cores) is not int or not 1 <= cores <= MAX_CORES:
         raise ValueError(f"run.cores must be 'slot' or an integer from 1 to {MAX_CORES}")
-    elif (cores > JUPITER_LOCAL_GRIDPACK_MAX_CORES and gridpack_mode(config) == 'create'
-          and resolve_run_mode(run_mode) not in CONDOR_MODES and on_jupiter()):
-        raise ValueError(f'run.cores: a local gridpack creation on jupiter may use at most '
-                         f'{JUPITER_LOCAL_GRIDPACK_MAX_CORES} cores (the login node is shared)')
+    elif (cores > JUPITER_LOCAL_MAX_CORES and resolve_run_mode(run_mode) not in CONDOR_MODES
+          and on_jupiter()):
+        raise ValueError(f'run.cores: a local run on jupiter may use at most '
+                         f'{JUPITER_LOCAL_MAX_CORES} cores (the login node is shared)')
     return cores
 
 

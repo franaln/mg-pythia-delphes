@@ -204,7 +204,9 @@ MadGraph runs survey/refine channels and splits the Pythia8 shower over
 JUPITER slots are static (2–4 CPUs): a job owns its whole slot whatever it
 requests, so `slot` uses every CPU there without restricting where jobs run.
 An integer only matches slots with at least `N` CPUs. Local modes keep the image
-default unless an integer is given. Each parallel channel is a separate
+default unless an integer is given. On the JUPITER login node, shared by all
+users and with 6 physical cores, a local run may use at most 6 cores (Condor
+jobs are not limited). Each parallel channel is a separate
 process, so memory use grows with the core count.
 
 The images' global MadGraph configuration sets `run_mode = 0` and `nb_core = 1`,
@@ -281,9 +283,8 @@ Pythia8/Delphes step. A job still returns one sample with `nevents` events.
 
 To create the gridpack on the local machine instead (for example on more cores
 than a Condor slot has), use `mode: local-apptainer` or `local-docker` with an
-integer `run.cores` in the creation configuration; without it MadGraph uses the
-image default of one core. On the JUPITER login node, shared by all users and
-with 6 physical cores, `run.cores` may be at most 6 for a local creation. The gridpack is left at
+integer `run.cores` in the creation configuration (at most 6 on the JUPITER
+login node); without it MadGraph uses the image default of one core. The gridpack is left at
 `RUN/Events/run_01/<sample>_gridpack.tar.gz` in the job directory, and
 `mgpd validate-results` checks it. Set `run.gridpack` of the Condor event
 production to that file; there is nothing to extract.
