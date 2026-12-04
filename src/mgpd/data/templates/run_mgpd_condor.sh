@@ -116,6 +116,16 @@ if [ -z ${MG_DIR+x} ] ; then
     source /setup_mg_pythia_delphes.sh
 fi
 
+# A gridrun leaves GridRun_<seed>/unweighted_events.lhe.gz, but when the gridpack
+# runs MadSpin (MG 3.5.6) the undecayed file is left uncompressed. Compress it,
+# so later steps find it in one form.
+compress_gridrun_events() {
+    local events=$1/unweighted_events.lhe
+    if [ ! -f "${events}.gz" ] && [ -f "${events}" ]; then
+        gzip -- "${events}"
+    fi
+}
+
 # MadGraph runs gridpack event generation on one core, so run_parallel_gridruns
 # starts gridruns copies of the gridpack, each with nevents/gridruns events and
 # its own seed (job seed + i, as frozen in the plan), and merges their LHE files
@@ -166,6 +176,7 @@ run_parallel_gridruns() {
         dir=${job_dir}/gridpack
         (( i > 0 )) && dir=${job_dir}/gridpack_${i}
         seed_i=$(( (seed - 1 + i) % 30080 + 1 ))
+        compress_gridrun_events "${dir}/madevent/Events/GridRun_${seed_i}"
         if [ ! -f "${dir}/madevent/Events/GridRun_${seed_i}/unweighted_events.lhe.gz" ]; then
             gridruns_failed "gridrun ${i} produced no events in Events/GridRun_${seed_i}"
         fi
@@ -214,11 +225,15 @@ if [ "${mgpd_mode}" = gridpack-run ]; then
         if ! (cd gridpack &&
               export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
               ./madevent/bin/gridrun "${gp_nevents}" "${seed}" 1); then
-            echo "ERROR running the gridpack; preserving working directory for diagnosis" >&2
+            echo "ERROR running the gridpack; returning its events and cards for diagnosis" >&2
+            tar -czf "${output_file}" gridpack/madevent/Events gridpack/madevent/Cards cards gridpack_run.cfg
             exit 1
         fi
+        compress_gridrun_events "${run_dir}/Events/${base_dir_name}"
         if [ ! -f "${run_dir}/Events/${base_dir_name}/unweighted_events.lhe.gz" ]; then
-            echo "ERROR: gridpack produced no events in Events/${base_dir_name}" >&2
+            echo "ERROR: gridpack produced no events in Events/${base_dir_name}; returning its events and cards for diagnosis" >&2
+            # Without an output archive Condor would hold the job.
+            tar -czf "${output_file}" gridpack/madevent/Events gridpack/madevent/Cards cards gridpack_run.cfg
             exit 1
         fi
     else

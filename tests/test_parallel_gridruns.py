@@ -288,8 +288,10 @@ class WorkerTests(Fixture):
         (gridpack / 'madevent' / 'Cards' / 'me5_configuration.txt').write_text('run_mode = 0\n')
         (bin_dir / 'internal').mkdir()
         (bin_dir / 'internal' / 'merge.pl').write_text('# replaced by the fake perl\n')
+        # Like MadGraph 3.5.6, MadSpin leaves the undecayed gridrun events uncompressed.
         decay = ('mkdir -p "$d"_decayed_1\n'
                  'python3 "$FAKE_LHE" "$d"_decayed_1/unweighted_events.lhe.gz "$1" "$2" average 4.0e+03 decayed\n'
+                 'gunzip "$d"/unweighted_events.lhe.gz\n'
                  if madspin else '')
         fail = f'[ "$2" = {fail_seed} ] && {{ echo "gridrun broke" >&2; exit 3; }}\n' if fail_seed else ''
         (bin_dir / 'gridrun').write_text(

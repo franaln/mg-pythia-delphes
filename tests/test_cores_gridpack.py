@@ -537,7 +537,8 @@ class LocalGridpackCreationTests(Fixture):
 class GridpackWorkerTests(unittest.TestCase):
     """The real wrapper with fake gridrun/madevent executables."""
 
-    def worker(self, root, decayed, cfg='nevents=25\nnb_core=MGPD_NB_CORE\n', cpus='3', madspin=None):
+    def worker(self, root, decayed, cfg='nevents=25\nnb_core=MGPD_NB_CORE\n', cpus='3', madspin=None,
+               no_events=False):
         # madspin: whether the frozen stage-2 inputs carry a MadSpin card (default: decayed).
         # 'empty' requests MadSpin and leaves an empty decayed directory, as MadGraph does on failure.
         madspin = decayed if madspin is None else madspin
@@ -547,14 +548,16 @@ class GridpackWorkerTests(unittest.TestCase):
         bin_dir.mkdir(parents=True)
         (gridpack / 'madevent' / 'Cards' / 'me5_configuration.txt').write_text('run_mode = 0\n')
         (gridpack / 'madevent' / 'Cards' / 'delphes_card.dat').write_text('stale card from stage 1\n')
+        # Like MadGraph 3.5.6, MadSpin leaves the undecayed gridrun events uncompressed.
         decay = ('mkdir -p "$d"_decayed_1\n'
-                 'echo decayed | gzip > "$d"_decayed_1/unweighted_events.lhe.gz\n') if decayed else ''
+                 'echo decayed | gzip > "$d"_decayed_1/unweighted_events.lhe.gz\n'
+                 'gunzip "$d"/unweighted_events.lhe.gz\n') if decayed else ''
         if madspin == 'empty':
             decay = 'mkdir -p "$d"_decayed_1\n'
         (bin_dir / 'gridrun').write_text(
             '#!/bin/bash\necho "$@" > ../gridrun.args\n'
             'd=madevent/Events/GridRun_$2\nmkdir -p "$d"\n'
-            'echo parton | gzip > "$d"/unweighted_events.lhe.gz\n' + decay)
+            + ('' if no_events else 'echo parton | gzip > "$d"/unweighted_events.lhe.gz\n') + decay)
         (bin_dir / 'madevent').write_text(
             '#!/bin/bash\ncp "$1" ../../shower.seen\nrun=$(awk \'{print $3}\' "$1")\n'
             'cp Cards/me5_configuration.txt ../../me5.seen\nls Cards > ../../cards.seen\n'
@@ -610,6 +613,9 @@ class GridpackWorkerTests(unittest.TestCase):
                     self.assertEqual(names, expected)
                     lhe = archive.extractfile('output_events_5_0_unweighted_events.lhe.gz').read()
                     self.assertEqual(gzip.decompress(lhe), b'decayed\n' if decayed else b'parton\n')
+                    if decayed:
+                        before = archive.extractfile('output_events_5_0_unweighted_events_before_decay.lhe.gz')
+                        self.assertEqual(gzip.decompress(before.read()), b'parton\n')
 
     def test_failed_madspin_fails_before_the_shower(self):
         for madspin in ('empty', True):  # empty or missing decayed directory
@@ -622,6 +628,17 @@ class GridpackWorkerTests(unittest.TestCase):
                     names = archive.getnames()
                 self.assertIn('cards/madspin_card.dat', names)
                 self.assertIn('gridpack/madevent/Events/GridRun_321/unweighted_events.lhe.gz', names)
+
+    def test_missing_gridrun_events_return_diagnostics(self):
+        # Without an output archive Condor would hold the job for a missing transfer file.
+        with tempfile.TemporaryDirectory() as tmp:
+            result, work = self.worker(Path(tmp), False, no_events=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('ERROR: gridpack produced no events in Events/GridRun_321', result.stderr)
+            self.assertFalse((work / 'shower.seen').exists())
+            with tarfile.open(work / 'output_events_5_0.tar.gz') as archive:
+                names = set(archive.getnames())
+            self.assertTrue({'gridpack_run.cfg', 'gridpack/madevent/Cards/me5_configuration.txt'} <= names)
 
     def test_malformed_run_configuration_fails_before_generation(self):
         cases = [('nevents=0\nnb_core=\n', '2'), ('nevents=25\n', '2'), ('nevents=25\nnb_core=x\n', '2'),
