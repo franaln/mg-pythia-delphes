@@ -45,4 +45,4 @@ For a local run on JUPITER, use `--mode local-apptainer` and set `run.image`
 to the installed Apptainer image path. Use `local-docker` on a Docker host.
 See the [user guide](../README.md) for configuration, status, validation,
 recovery and merging. Developer testing instructions are in
-[README-dev.md](../README-dev.md).
+[docs/developer-guide.md](../docs/developer-guide.md).

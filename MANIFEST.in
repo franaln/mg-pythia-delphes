@@ -1,5 +1,5 @@
 exclude development.md
-include README-dev.md
+include docs/developer-guide.md
 recursive-include tests *.py *.txt *.json *.dat *.mg5 *.sh
 recursive-include examples *.md *.yml *.yaml *.json *.dat *.mg5 *.sh *.sub *.tcl *.txt *.f
 include examples/example0_sub/input_test_ttbb.tar.gz

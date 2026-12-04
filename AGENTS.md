@@ -33,7 +33,7 @@ Module filenames in this table are relative to `src/mgpd/` unless otherwise show
 
 - Read `git status`, the current branch and relevant code/tests before editing.
   Preserve unrelated edits and untracked files. Stage only changes for the task.
-- Consult `README-dev.md` for current development/live-test commands, and
+- Consult `docs/developer-guide.md` for current development/live-test commands, and
   `development.md` if present for the active plan and checkpoints. Code and
   current tests take precedence over historical progress notes.
 - `development.md` is intentionally local and Git-ignored: a clone will not
@@ -211,8 +211,8 @@ artifact access. Analysis is not yet exposed through the MCP server.
 ## Documentation and delivery
 
 Keep user usage in `README.md`/`examples/README.md`, developer testing, image and
-deployment instructions in `README-dev.md`, and implementation progress in local
+deployment instructions in `docs/developer-guide.md`, and implementation progress in local
 `development.md` when present. Do not rewrite user-facing READMEs incidentally;
-current analysis operational examples belong in README-dev until requested.
+current analysis operational examples belong in `docs/developer-guide.md` until requested.
 Update documentation alongside behavior. Summarize the outcome, relevant tests
 and remaining real-world checks; distinguish a local commit from a push/deploy.
