@@ -21,7 +21,9 @@ from .storage import (
     write_manifest,
 )
 from .config import (core_options, get_config_options, gridpack_mode, resolve_gridruns,
-                     resolve_container_image, resolve_cores, resolve_run_mode, validate_config)
+                     resolve_container_image, resolve_cores, resolve_disk, resolve_memory,
+                     resolve_run_mode,
+                     validate_config)
 
 RUN_MODE_CONDOR_ALIASES = ('condor', 'jupiter')
 
@@ -493,6 +495,15 @@ def prepare_condor_submission(config, output_dir, container_image_path, planned_
     if not legacy and any('run_file' in job for job in planned_jobs):
         raise ValueError('Cannot mix legacy and numeric-seed Condor jobs')
     request, cores_argument = condor_resources((resources or {}).get('cores'))
+    # Plans saved before run.memory/run.disk have no such entries and request none.
+    memory = (resources or {}).get('memory')
+    disk = (resources or {}).get('disk')
+    lines = [request] if request else []
+    if memory is not None:
+        lines.append(f'request_memory = {memory}')
+    if disk is not None:
+        lines.append(f'request_disk = {disk} MB')
+    request = '\n'.join(lines)
     job_replace_dict['resources'] = request
     arguments = ('$(run_name) $(input_file) $(outputs) $(output_name) ' +
                  ('$(seed_file)' if legacy else '$(seed)') + cores_argument)
@@ -599,8 +610,17 @@ def _prepare_production(config, output, force=False):
     prepare_wrappers(output_dir, local_dirs, run_mode, config['run'].get('outputs', ['lhe', 'lhco', 'log']))
 
     execution = {}
+    resources = {}
     if cores is not None:
-        execution['resources'] = {'cores': cores}
+        resources['cores'] = cores
+    memory = resolve_memory(config, run_mode)
+    if memory is not None:
+        resources['memory'] = memory
+    disk = resolve_disk(config, run_mode)
+    if disk is not None:
+        resources['disk'] = disk
+    if resources:
+        execution['resources'] = resources
     if stage == 'run':
         gridpack = Path(config['run']['gridpack'])
         execution['gridpack'] = {'stage': 'run', 'source': str(gridpack.absolute()),

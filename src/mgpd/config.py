@@ -79,6 +79,58 @@ def gridpack_mode(config):
     return 'create' if value == 'create' else 'run'
 
 
+# Memory requested by each Condor job when run.memory is not set, in MB. The
+# HTCondor default (128 MB) is far below what MadGraph/Pythia/Delphes jobs use;
+# with a hard cgroup policy on partitionable slots it would kill them. This is
+# a few times the peak of typical detector-level jobs and fits every JUPITER slot.
+DEFAULT_CONDOR_MEMORY_MB = 2048
+MAX_MEMORY_MB = 1024 * 1024
+
+
+def resolve_memory(config, run_mode):
+    """Memory (MB) requested by each Condor job, or None outside Condor."""
+    run = config['run']
+    if 'memory' not in run:
+        return DEFAULT_CONDOR_MEMORY_MB if run_mode in CONDOR_MODES else None
+    memory = run['memory']
+    if type(memory) is not int or not 1 <= memory <= MAX_MEMORY_MB:
+        raise ValueError(f'run.memory must be an integer number of MB from 1 to {MAX_MEMORY_MB}')
+    if run_mode not in CONDOR_MODES:
+        raise ValueError('run.memory is only used in Condor mode')
+    return memory
+
+
+# Scratch disk requested by each Condor job when run.disk is not set: a fixed
+# part for the MadGraph process directory plus a part per event. Showered and
+# detector-level jobs keep HepMC, ROOT and the output archive at once, and
+# measured detector-level jobs peaked below 0.5 MB per event; parton-level jobs
+# keep only LHE files. A user-supplied run.mg5 may run any level, so it is
+# counted as showered. HTCondor's default (about the size of the inputs) is
+# far smaller. The estimate is not a limit: run.disk replaces it.
+DISK_BASE_MB = 2048
+DISK_KB_PER_EVENT = {'parton': 64, 'shower': 512}
+MAX_DISK_MB = 1024 * 1024 * 1024
+
+
+def resolve_disk(config, run_mode):
+    """Scratch disk (MB) requested by each Condor job, or None outside Condor."""
+    run = config['run']
+    if 'disk' in run:
+        disk = run['disk']
+        if type(disk) is not int or not 1 <= disk <= MAX_DISK_MB:
+            raise ValueError(f'run.disk must be an integer number of MB from 1 to {MAX_DISK_MB}')
+        if run_mode not in CONDOR_MODES:
+            raise ValueError('run.disk is only used in Condor mode')
+        return disk
+    if run_mode not in CONDOR_MODES:
+        return None
+    cards = config.get('cards', {})
+    user_run = any(key in config for key in ('input_dir', 'input_dirs', 'input_files'))
+    level = 'shower' if user_run or {'pythia', 'delphes'} & set(cards) else 'parton'
+    nevents = run.get('nevents', 10000)
+    return DISK_BASE_MB + -(-nevents * DISK_KB_PER_EVENT[level] // 1024)
+
+
 def resolve_cores(config, run_mode):
     """Cores used by MadGraph in each job.
 
@@ -241,6 +293,8 @@ def validate_config(config, base_directory=None):
     if samples * run.get('njobs', 1) * gridruns > MAX_SEED:
         raise ValueError(f'run.njobs times run.gridruns must not exceed {MAX_SEED} (one seed per gridrun)')
     resolve_cores(config, run.get('mode', 'local'))
+    resolve_memory(config, run.get('mode', 'local'))
+    resolve_disk(config, run.get('mode', 'local'))
     paths = []
     if gridpack is not None:
         paths.append(Path(gridpack))

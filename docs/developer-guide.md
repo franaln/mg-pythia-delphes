@@ -75,7 +75,14 @@ nb_core` before `launch`: madevent builds its job pool from that file, read
 after the image's `input/mg5_configuration.txt` (`run_mode = 0`, `nb_core = 1`),
 and a session `set nb_core` alone does not resize the pool. The resolved
 value is frozen in `manifest.execution.resources`. Recoveries reuse it, and
-plans without it keep the previous submit-file layout. A configuration with the
+plans without it keep the previous submit-file layout. The same mapping holds
+`memory` (MB, `run.memory`, Condor default 2048), written as `request_memory`,
+and `disk` (MB, `run.disk`), written as `request_disk = N MB`. Without
+`run.disk`, `resolve_disk` estimates 2048 MB plus 512 KB per event for
+showered/detector-level or user `run.mg5` jobs and 64 KB per event at parton
+level. Plans saved without these keys request neither, as before. JUPITER's static slots enforce
+the slot's memory as the hard cgroup limit, not the request, but on
+partitionable slots the HTCondor default request (128 MB) would be the limit. A configuration with the
 removed `expert` block fails validation with its replacement; saved manifests
 that contain it are never revalidated, so their execution and recovery work.
 

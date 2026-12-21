@@ -158,6 +158,8 @@ repeatable sequence; omit it or use `RANDOM` for a random starting point.
 | `run.email`, `run.requirements` | Condor notification address and requirements expression |
 | `options.ecm`, `options.extra` | Centre-of-mass energy in GeV and additional MadGraph commands |
 | `run.cores` | Cores per job: `slot` (Condor default) or an integer; see [Multicore jobs](#multicore-jobs) |
+| `run.memory` | Condor only: memory requested per job, as an integer number of MB (default 2048) |
+| `run.disk` | Condor only: scratch disk requested per job, as an integer number of MB (default estimated from `run.nevents`) |
 | `run.gridpack` | `create`, or a gridpack file to produce events from; see [Gridpacks](#gridpacks) |
 | `run.gridruns` | Parallel `gridrun` processes per gridpack event job (default 1); see [Gridpacks](#gridpacks) |
 
@@ -216,6 +218,20 @@ default unless an integer is given. On the JUPITER login node, shared by all
 users and with 6 physical cores, a local run may use at most 6 cores (Condor
 jobs are not limited). Each parallel channel is a separate
 process, so memory use grows with the core count.
+
+Condor jobs request 2048 MB of memory (`request_memory`) unless `run.memory`
+gives another value in MB; without it HTCondor requests only 128 MB. On
+JUPITER's static slots a job may use the whole slot's memory whatever it
+requests, so the request mainly selects slots; raise it for processes that need
+more than the default, so that jobs only match slots that have it.
+
+Scratch disk use grows with the number of events. Unless `run.disk` gives a
+value in MB, each job requests 2048 MB plus 512 KB per event when it runs
+Pythia8 or Delphes, or when it uses its own `run.mg5`, and 64 KB per event at
+parton level. For example, 20000 detector-level events per job request
+12048 MB. The size per event depends on the process and the requested outputs,
+so set `run.disk` from the `Disk (KB)` usage that finished jobs report in their
+`.log` files. A request larger than every slot leaves jobs idle.
 
 The images' global MadGraph configuration sets `run_mode = 0` and `nb_core = 1`,
 which madevent reads after the `set` commands of the mg5 session. New

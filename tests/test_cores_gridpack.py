@@ -10,7 +10,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from mgpd.config import core_options, resolve_cores, validate_config
+from mgpd.config import core_options, resolve_cores, resolve_disk, resolve_memory, validate_config
 from mgpd.preparation import prepare_condor_submission, prepare_production
 from mgpd.recovery import prepare_recovery
 from mgpd.results import inspect_outputs
@@ -73,7 +73,7 @@ class CoresTests(Fixture):
         self.assertLess(run_mg5.index('set run_mode 2\nset nb_core MGPD_NB_CORE\n'), run_mg5.index('output RUN'))
         # The values only reach madevent's job pool through the process configuration.
         self.assertIn('output RUN\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN', run_mg5)
-        self.assertEqual(production.manifest['execution']['resources'], {'cores': 'slot'})
+        self.assertEqual(production.manifest['execution']['resources'], {'cores': 'slot', 'memory': 2048, 'disk': 2049})
 
     def test_integer_cores_request_and_use_that_many_cpus(self):
         production = self.prepare(self.config(cores=3))
@@ -82,6 +82,58 @@ class CoresTests(Fixture):
         self.assertIn('\nrequest_cpus = 3\n', submit)
         self.assertNotIn('$$(Cpus)', submit)
         self.assertIn('set nb_core 3\n', read_member(directory / 'run_sample.tar.gz', 'run.mg5'))
+
+    def test_condor_jobs_request_memory(self):
+        default = self.prepare(self.config())
+        submit = Path(default.output_dir, default.submit_file).read_text()
+        self.assertIn('\nrequest_memory = 2048\n', submit)
+        custom = self.prepare(self.config(cores=3, memory=6000, disk=30000), 'custom')
+        self.assertEqual(custom.manifest['execution']['resources'],
+                         {'cores': 3, 'memory': 6000, 'disk': 30000})
+        submit = Path(custom.output_dir, custom.submit_file).read_text()
+        self.assertIn('\nrequest_cpus = 3\nrequest_memory = 6000\nrequest_disk = 30000 MB\n', submit)
+        for value in (0, -1, 2 ** 20 + 1, '4GB', 2048.0, True, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'run.memory'):
+                validate_config(self.config(memory=value))
+        for mode in ('local-apptainer', 'local-docker'):
+            with self.subTest(mode=mode):
+                self.assertIsNone(resolve_memory(self.config(mode=mode), mode))
+                with self.assertRaisesRegex(ValueError, 'Condor'):
+                    validate_config(self.config(mode=mode, memory=4096))
+
+    def test_condor_disk_request_scales_with_events_and_level(self):
+        parton = self.config(nevents=20000)
+        self.assertEqual(resolve_disk(parton, 'condor'), 2048 + 1250)
+        shower = self.config(nevents=20000)
+        shower['cards'].update(pythia='pythia8_card.dat', delphes='delphes_card.dat')
+        self.assertEqual(resolve_disk(shower, 'condor'), 2048 + 10000)
+        user_run = self.config(nevents=20000)
+        del user_run['process'], user_run['cards']
+        user_run['input_dir'] = 'run-dir'
+        self.assertEqual(resolve_disk(user_run, 'condor'), 2048 + 10000)
+        self.assertEqual(resolve_disk(self.config(nevents=20000, disk=500), 'condor'), 500)
+        self.assertEqual(resolve_disk(self.config(nevents=1), 'condor'), 2049)
+        default = self.prepare(self.config())
+        submit = Path(default.output_dir, default.submit_file).read_text()
+        self.assertIn('\nrequest_disk = 2049 MB\n', submit)
+        for value in (0, -1, 2 ** 30 + 1, '10GB', 100.0, True, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'run.disk'):
+                validate_config(self.config(disk=value))
+        for mode in ('local-apptainer', 'local-docker'):
+            with self.subTest(mode=mode):
+                self.assertIsNone(resolve_disk(self.config(mode=mode), mode))
+                with self.assertRaisesRegex(ValueError, 'Condor'):
+                    validate_config(self.config(mode=mode, disk=4096))
+
+    def test_submission_without_saved_memory_requests_none(self):
+        jobs = [{'job_id': 'sample_00000', 'sample': 'sample', 'seed': 7, 'outputs': ['lhe']}]
+        with redirect_stdout(io.StringIO()):
+            name = prepare_condor_submission(self.config(), self.root, 'image.sif', jobs, 'id',
+                                             resources={'cores': 2})
+        submit = (self.root / name).read_text()
+        self.assertIn('\nrequest_cpus = 2\n', submit)
+        self.assertNotIn('request_memory', submit)
+        self.assertNotIn('request_disk', submit)
 
     def test_removed_expert_block_fails_with_its_replacement(self):
         cases = [({'mode': 'single', 'ncores': 1}, 'run.cores: 1'),
@@ -216,7 +268,7 @@ class CoresTests(Fixture):
         with patch.object(recovery_module, 'production_status', return_value=status), \
              redirect_stdout(io.StringIO()):
             child = prepare_recovery(production.output_dir, self.root / 'retry', job_ids=['sample_00001'])
-        self.assertEqual(child.manifest['execution']['resources'], {'cores': 2})
+        self.assertEqual(child.manifest['execution']['resources'], {'cores': 2, 'memory': 2048, 'disk': 2049})
         self.assertIn('request_cpus = 2', Path(child.output_dir, child.submit_file).read_text())
         self.assertEqual(child.manifest['config']['expert'], {'mode': 'single', 'ncores': 1})
 
