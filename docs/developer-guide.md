@@ -104,6 +104,18 @@ without the key, and their recoveries, keep the previous layout, because their
 frozen wrapper cannot copy its output. Workers do not check that their copy of
 the SIF matches the pinned checksum: keep `/opt/images` identical on all nodes.
 
+Two steps keep single-threaded work off the end of each job. When no output
+requests HepMC (`hepmc`, `hepmc0` or `all`), preparation changes the frozen copy
+of the Pythia8 card from `HEPMCoutput:file = auto` (or no setting) to
+`autoremove` (`drop_unrequested_hepmc`), with an `! mgpd:` comment line. MadGraph
+3.3.2 and 3.5.6 both accept it. Delphes still reads the uncompressed HepMC that
+MadGraph assembles from the split Pythia8 runs; MadGraph then deletes the file
+instead of gzipping it. That assembly is MadGraph's own and still runs on one
+thread. A card with any other value is not changed. Both plain and gridpack
+productions apply it; a user `run.mg5` (`input_dir`) is not changed. The final
+`output_*.tar.gz` is written with `gzip -1`, since its contents are mostly
+already compressed (ROOT, `.gz`); diagnostic archives keep the default level.
+
 Gridpack stages are selected by an `mgpd_mode` file in the sample archive.
 `gridpack-create` runs `run.mg5` (with `set gridpack True` and `shower=OFF`) and
 returns `RUN/run_01_gridpack.tar.gz` as the `gridpack` output. A `gridpack-run`

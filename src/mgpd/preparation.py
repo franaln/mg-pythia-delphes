@@ -66,6 +66,36 @@ LAUNCH = re.compile(r'^\s*launch(\s|$)')
 SAVE_CORE_OPTIONS = 'save options RUN/Cards/me5_configuration.txt run_mode nb_core'
 
 
+HEPMC_OUTPUT_LINE = re.compile(r'^(\s*HEPMCoutput:file\s*=\s*)(\S*)(.*)$', re.IGNORECASE)
+HEPMC_OUTPUTS = ('hepmc', 'hepmc0', 'all')
+
+
+def drop_unrequested_hepmc(card_path, outputs):
+    """Have MadGraph delete the Pythia8 HepMC events when no job returns them.
+
+    Delphes still reads the uncompressed file; 'autoremove' only skips the
+    single-threaded gzip of several GB that would then be discarded. Only the
+    default 'auto' (or an absent setting) changes; other values are the user's.
+    """
+    if any(value in HEPMC_OUTPUTS for value in outputs):
+        return False
+    card_path = Path(card_path)
+    lines = card_path.read_text().splitlines()
+    note = '! mgpd: HepMC output not requested; MadGraph deletes it instead of compressing it'
+    for index, line in enumerate(lines):
+        match = HEPMC_OUTPUT_LINE.match(line)
+        if match:
+            if match.group(2).lower() != 'auto':
+                return False
+            lines[index:index + 1] = [note, f'{match.group(1)}autoremove{match.group(3)}']
+            break
+    else:
+        lines += [note, 'HEPMCoutput:file = autoremove']
+    card_path.write_text('\n'.join(lines) + '\n')
+    print('- HepMC not requested: MadGraph will delete it after Delphes instead of compressing it')
+    return True
+
+
 def user_sets_run_card(name, run_cards, commands):
     """True when a run card line (value = name) or a MadGraph command sets name."""
     card_line = re.compile(r'^[ \t]*[^#!\s][^=\n]*=[ \t]*' + name + r'\b', re.MULTILINE)
@@ -139,6 +169,8 @@ def prepare_gridpack_run_inputs(config, output_dir):
         shutil.copyfile(Path(cards['madspin']), run_dir / 'cards' / 'madspin_card.dat')
     if 'pythia' in cards:
         shutil.copyfile(Path(cards['pythia']), run_dir / 'cards' / 'pythia8_card.dat')
+        drop_unrequested_hepmc(run_dir / 'cards' / 'pythia8_card.dat',
+                               config['run'].get('outputs', ['lhe', 'lhco', 'log']))
     if 'delphes' in cards:
         shutil.copyfile(Path(cards['delphes']), run_dir / 'cards' / 'delphes_card.dat')
     cores = resolve_cores(config, config['run']['mode'])
@@ -279,6 +311,8 @@ def prepare_sample_inputs(config, output_dir):
                 shutil.copyfile(Path(config_cards["madspin"]), run_dir / 'cards' / 'madspin_card.dat')
             if run_pythia:
                 shutil.copyfile(Path(config_cards["pythia"]),  run_dir / 'cards' / 'pythia8_card.dat')
+                drop_unrequested_hepmc(run_dir / 'cards' / 'pythia8_card.dat',
+                                       config['run'].get('outputs', ['lhe', 'lhco', 'log']))
             if run_delphes:
                 shutil.copyfile(Path(config_cards["delphes"]), run_dir / 'cards' / 'delphes_card.dat')
 

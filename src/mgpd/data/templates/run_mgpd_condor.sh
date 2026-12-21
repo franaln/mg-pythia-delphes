@@ -466,13 +466,15 @@ if [[ "${outputs}" =~ "gridpack" ]]; then
     fi
 fi
 
+# The outputs are mostly already compressed (ROOT, .gz): fast gzip level.
+fast_gzip=(--use-compress-program 'gzip -1')
 if [[ "${outputs}" =~ "all" ]] ; then
-    tar -czf "${output_file}" -C "${output_dir}" . || exit 1
+    tar -cf "${output_file}" "${fast_gzip[@]}" -C "${output_dir}" . || exit 1
 elif [ "${#all_output_files[@]}" -eq 0 ]; then
     # All requested formats may be unavailable; return a valid empty archive.
-    tar -czf "${output_file}" --files-from /dev/null || exit 1
+    tar -cf "${output_file}" "${fast_gzip[@]}" --files-from /dev/null || exit 1
 else
-    tar -cvzf "${output_file}" -C "${output_dir}" "${all_output_files[@]}" || exit 1
+    tar -cvf "${output_file}" "${fast_gzip[@]}" -C "${output_dir}" "${all_output_files[@]}" || exit 1
 fi
 
 echo "Finished OK, $(date)"

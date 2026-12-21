@@ -183,6 +183,12 @@ ROOT/LHCO output requires a Delphes card. `hepmc0` keeps HepMC only from the
 first job of each sample in Condor mode. Use explicit output types when you
 intend to validate results; `outputs: [all]` is not supported by validation.
 
+When no output asks for HepMC (`hepmc`, `hepmc0` or `all`), the prepared copy
+of the Pythia8 card sets `HEPMCoutput:file = autoremove` in place of the
+default `auto`. Delphes still reads the events; MadGraph then deletes the file
+instead of compressing several GB that would be thrown away. Any other value
+in your card is kept, and your source card is not changed.
+
 For LHCO conversion, choose a Delphes card that writes the branches required by
 `root2lhco`: Event, Track, Tower, Photon, Electron, Muon, Jet and MissingET.
 In particular, `TreeWriter` must enable `add Branch Calorimeter/towers Tower Tower`

@@ -226,7 +226,7 @@ Path('executed.mg5').write_bytes(Path('run.mg5').read_bytes())
 
     def test_output_preparation_failures_preserve_independent_formats(self):
         cases = [('mv', '_delphes_events.root'), ('mv', '_unweighted_events.lhe.gz'),
-                 ('mv', '_pythia8_events.hepmc.gz'), ('tar', '-cvf'), ('find', '*.log'),
+                 ('mv', '_pythia8_events.hepmc.gz'), ('tar', '_logs.tar.pending'), ('find', '*.log'),
                  ('gzip', '-c')]
         for failure in cases:
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
@@ -296,5 +296,5 @@ Path('executed.mg5').write_bytes(Path('run.mg5').read_bytes())
 
     def test_final_archive_failure_is_still_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:
-            result, _, _, _ = self.production(Path(tmp), 'condor', ['lhe'], output_failure=('tar', '-cvzf'))
+            result, _, _, _ = self.production(Path(tmp), 'condor', ['lhe'], output_failure=('tar', 'compress-program'))
             self.assertNotEqual(result.returncode, 0)
