@@ -162,6 +162,70 @@ class RunnerTests(unittest.TestCase):
             with tarfile.open(root / 'output.tar.gz') as archive:
                 self.assertIn('output_unweighted_events.lhe.gz', archive.getnames())
 
+    def run_publishing_worker(self, root, madgraph, destination, cpus='-'):
+        (root / 'run.mg5').write_text('set iseed = XXXX\ndone\n')
+        with tarfile.open(root / 'inputs.tar.gz', 'w:gz') as archive:
+            archive.add(root / 'run.mg5', arcname='run.mg5')
+        executable = root / 'mg5_aMC'
+        executable.write_text('#!/bin/bash\ntouch launched\n' + madgraph)
+        executable.chmod(0o755)
+        (root / 'worker.sh').write_text(load_template('run_mgpd_condor.sh'))
+        env = dict(os.environ, MG_DIR='/unused', PATH=str(root) + ':' + os.environ['PATH'])
+        return subprocess.run(['bash', 'worker.sh', 'sample', 'inputs.tar.gz', 'lhe', 'output', '123',
+                               cpus, str(destination)], cwd=root, env=env, capture_output=True, text=True)
+
+    def test_condor_worker_copies_its_archive_to_the_output_directory(self):
+        events = 'mkdir -p RUN/Events/run_01\ntouch RUN/Events/run_01/unweighted_events.lhe.gz\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root, destination = Path(tmp) / 'work', Path(tmp) / 'production'
+            root.mkdir(), destination.mkdir()
+            result = self.run_publishing_worker(root, events, destination)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(sorted(path.name for path in destination.iterdir()), ['output.tar.gz'])
+            with tarfile.open(destination / 'output.tar.gz') as archive:
+                self.assertIn('output_unweighted_events.lhe.gz', archive.getnames())
+            self.assertFalse((root / 'output.tar.gz').exists())
+
+    def test_condor_worker_fails_when_the_output_directory_is_unusable(self):
+        events = 'mkdir -p RUN/Events/run_01\ntouch RUN/Events/run_01/unweighted_events.lhe.gz\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root, destination = Path(tmp) / 'work', Path(tmp) / 'production'
+            root.mkdir(), destination.mkdir()
+            (destination / 'output.tar.gz').write_text('earlier attempt')
+            for target in (destination / 'missing', Path('relative'), destination):
+                with self.subTest(target=target):
+                    result = self.run_publishing_worker(root, events, target)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('ERROR:', result.stderr)
+                    self.assertFalse((root / 'launched').exists())
+            self.assertEqual((destination / 'output.tar.gz').read_text(), 'earlier attempt')
+
+    def test_condor_worker_fails_when_the_copy_fails(self):
+        # The destination becomes read-only while the job runs.
+        with tempfile.TemporaryDirectory() as tmp:
+            root, destination = Path(tmp) / 'work', Path(tmp) / 'production'
+            root.mkdir(), destination.mkdir()
+            events = (f'chmod a-w {destination}\nmkdir -p RUN/Events/run_01\n'
+                      'touch RUN/Events/run_01/unweighted_events.lhe.gz\n')
+            try:
+                result = self.run_publishing_worker(root, events, destination)
+            finally:
+                destination.chmod(0o755)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('could not copy output.tar.gz', result.stderr)
+            self.assertEqual(list(destination.iterdir()), [])
+            self.assertTrue((root / 'output.tar.gz').exists())
+
+    def test_condor_worker_copies_diagnostics_and_keeps_the_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, destination = Path(tmp) / 'work', Path(tmp) / 'production'
+            root.mkdir(), destination.mkdir()
+            result = self.run_publishing_worker(root, '', destination)  # MadGraph leaves no output
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('MadGraph output directory is missing', result.stderr)
+            with tarfile.open(destination / 'output.tar.gz') as archive:
+                self.assertIn('run.mg5', archive.getnames())
+
     def test_condor_worker_rejects_invalid_seed_or_template_before_madgraph(self):
         cases = [(seed, 'set iseed = XXXX\ndone\n')
                  for seed in ('', '0', '-1', '30081', '01', '1; echo bad', 'seeded.mg5')]

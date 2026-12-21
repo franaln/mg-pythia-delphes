@@ -161,6 +161,14 @@ repeatable sequence; omit it or use `RANDOM` for a random starting point.
 | `run.gridpack` | `create`, or a gridpack file to produce events from; see [Gridpacks](#gridpacks) |
 | `run.gridruns` | Parallel `gridrun` processes per gridpack event job (default 1); see [Gridpacks](#gridpacks) |
 
+Condor jobs assume a shared filesystem, as on JUPITER. The container image is
+not sent with each job: the `.sif` file pinned at preparation (for example
+`/opt/images/mg-pythia-delphes-3.3.2-r2.sif`) must exist at the same path, with
+the same contents, on every worker. Jobs run in the worker's local scratch
+directory and, when they finish, copy their `output_*.tar.gz` directly into the
+production directory; the job fails if that copy fails. The `.out`, `.err` and
+`.log` files still return through Condor.
+
 `local` is the default: it selects Apptainer on hostname `jupiter`, Docker
 elsewhere. Choose an image appropriate for that backend; local jobs run
 sequentially. For example:

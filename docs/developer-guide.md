@@ -79,6 +79,24 @@ plans without it keep the previous submit-file layout. A configuration with the
 removed `expert` block fails validation with its replacement; saved manifests
 that contain it are never revalidated, so their execution and recovery work.
 
+New Condor plans record `manifest.execution.shared_filesystem: true`. Their
+submit file sets `transfer_container = false`, so each worker starts the pinned
+SIF from its own disk instead of receiving it from the schedd. It also sets
+`transfer_output_files = ""`. The submit file passes the job's `$$([Iwd])` (the
+production directory, evaluated at match time) as a seventh wrapper argument;
+the sixth is then `-` when the slot CPU count is not used.
+`should_transfer_files = YES` is kept so MadGraph, Pythia and Delphes work in
+the worker's local scratch directory. Before running, the wrapper checks that
+the directory is a writable absolute path and that the archive does not exist
+yet. On exit, after success or failure, it copies `output_*.tar.gz` to
+`<archive>.pending` there, compares sizes and publishes it with a hard link,
+which never replaces an existing file. A failed copy makes the job exit 1; a job
+that ends without an archive exits non-zero. Before this change every archive
+returned through the schedd, so the file server saw a single NFS client. Plans
+without the key, and their recoveries, keep the previous layout, because their
+frozen wrapper cannot copy its output. Workers do not check that their copy of
+the SIF matches the pinned checksum: keep `/opt/images` identical on all nodes.
+
 Gridpack stages are selected by an `mgpd_mode` file in the sample archive.
 `gridpack-create` runs `run.mg5` (with `set gridpack True` and `shower=OFF`) and
 returns `RUN/run_01_gridpack.tar.gz` as the `gridpack` output. A `gridpack-run`

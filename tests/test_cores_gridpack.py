@@ -66,7 +66,7 @@ class CoresTests(Fixture):
         production = self.prepare(self.config())
         directory = Path(production.output_dir)
         submit = (directory / production.submit_file).read_text()
-        self.assertIn('$(seed) $$(Cpus)\n', submit)
+        self.assertIn('$(seed) $$(Cpus) $$([Iwd])\n', submit)
         self.assertNotIn('request_cpus', submit)
         run_mg5 = read_member(directory / 'run_sample.tar.gz', 'run.mg5')
         # Interface options must precede the process and launch.
@@ -138,6 +138,64 @@ class CoresTests(Fixture):
         self.assertIn('arguments  = $(run_name) $(input_file) $(outputs) $(output_name) $(seed)\n', submit)
         self.assertNotIn('request_cpus', submit)
         self.assertNotIn('Cpus', submit)
+
+    def test_new_condor_plans_use_worker_images_and_copy_outputs_themselves(self):
+        for cores, cpus in (('slot', '$$(Cpus)'), (2, '-')):
+            with self.subTest(cores=cores):
+                production = self.prepare(self.config(cores=cores), f'production-{cores}')
+                self.assertIs(production.manifest['execution']['shared_filesystem'], True)
+                submit = Path(production.output_dir, production.submit_file).read_text()
+                self.assertIn('\ntransfer_container = false\n', submit)
+                self.assertIn('\ntransfer_output_files = ""\n', submit)
+                self.assertIn('should_transfer_files = YES\n', submit)
+                self.assertIn(f'$(output_name) $(seed) {cpus} $$([Iwd])\n', submit)
+
+    def test_submission_without_saved_shared_filesystem_returns_outputs_through_condor(self):
+        jobs = [{'job_id': 'sample_00000', 'sample': 'sample', 'seed': 7, 'outputs': ['lhe']}]
+        with redirect_stdout(io.StringIO()):
+            name = prepare_condor_submission(self.config(), self.root, 'image.sif', jobs, 'id',
+                                             resources={'cores': 'slot'})
+        submit = (self.root / name).read_text()
+        self.assertIn('\ntransfer_output_files = $(output_name).tar.gz\n', submit)
+        self.assertIn('$(seed) $$(Cpus)\n', submit)
+        self.assertNotIn('transfer_container', submit)
+        self.assertNotIn('Iwd', submit)
+
+    def test_recovery_keeps_the_parent_output_delivery(self):
+        production = self.prepare(self.config())
+        manifest = production.manifest
+        # A plan prepared before shared_filesystem has a wrapper that cannot copy its output.
+        del manifest['execution']['shared_filesystem']
+        manifest.update(execution_attempt={'started_at': 'test'}, state='submitted',
+                        submission={'jobs': [{'job_id': job['job_id'], 'scheduler_id': f'9.{index}'}
+                                             for index, job in enumerate(manifest['jobs'])]})
+        manifest['plan_sha256'] = plan_sha256(manifest)
+        write_manifest(production.output_dir, manifest)
+        status = {'jobs': [{'job_id': job['job_id'], 'state': 'failed', 'source': 'history'}
+                           for job in manifest['jobs']],
+                  'query_errors': [], 'identity_checks_enabled': True}
+        with patch.object(recovery_module, 'production_status', return_value=status), \
+             redirect_stdout(io.StringIO()):
+            old = prepare_recovery(production.output_dir, self.root / 'retry-old', job_ids=['sample_00000'])
+        self.assertNotIn('shared_filesystem', old.manifest['execution'])
+        submit = Path(old.output_dir, old.submit_file).read_text()
+        self.assertIn('transfer_output_files = $(output_name).tar.gz', submit)
+        self.assertNotIn('Iwd', submit)
+
+        current = self.prepare(self.config(), 'production-current')
+        manifest = current.manifest
+        manifest.update(execution_attempt={'started_at': 'test'}, state='submitted',
+                        submission={'jobs': [{'job_id': job['job_id'], 'scheduler_id': f'8.{index}'}
+                                             for index, job in enumerate(manifest['jobs'])]})
+        manifest['plan_sha256'] = plan_sha256(manifest)
+        write_manifest(current.output_dir, manifest)
+        with patch.object(recovery_module, 'production_status', return_value=status), \
+             redirect_stdout(io.StringIO()):
+            child = prepare_recovery(current.output_dir, self.root / 'retry-current', job_ids=['sample_00001'])
+        self.assertIs(child.manifest['execution']['shared_filesystem'], True)
+        submit = Path(child.output_dir, child.submit_file).read_text()
+        self.assertIn('$$(Cpus) $$([Iwd])\n', submit)
+        self.assertIn('transfer_output_files = ""', submit)
 
     def test_recovery_keeps_the_parent_resources(self):
         production = self.prepare(self.config(cores=2))

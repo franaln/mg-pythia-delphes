@@ -135,6 +135,7 @@ class RecoveryTests(unittest.TestCase):
             directory = Path(parent.output_dir)
             manifest = parent.manifest
             # Reconstruct the former Condor layout, including its frozen wrapper.
+            manifest['execution'].pop('shared_filesystem', None)
             wrapper = directory / 'run_mgpd_condor.sh'
             wrapper.write_text('#!/bin/bash\ntar -xzf "$2" || exit 1\n'
                                'cp -- "$5" run.mg5 || exit 1\nmg5_aMC run.mg5\n')

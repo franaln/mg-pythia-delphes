@@ -2,6 +2,7 @@
 
 universe = container
 container_image = ${container_image}
+${transfer_container}
 
 executable = run_mgpd_condor.sh
 
@@ -20,7 +21,7 @@ ${notifications}
 should_transfer_files = YES
 transfer_input_files = ${transfer_inputs}
 
-transfer_output_files = $$(output_name).tar.gz
+${transfer_outputs}
 when_to_transfer_output = ON_EXIT
 
 ${requirements}

@@ -447,10 +447,15 @@ def condor_resources(cores):
 
 
 def prepare_condor_submission(config, output_dir, container_image_path, planned_jobs, production_id=None,
-                              resources=None):
+                              resources=None, shared_filesystem=False):
     """Render the submit file; no scheduler access is performed here.
 
     resources is the saved execution['resources'] (None for older plans).
+    shared_filesystem is the saved execution['shared_filesystem'] (False for
+    older plans, whose frozen wrapper cannot copy its own output): workers then
+    use their local copy of the image (transfer_container = false) and the
+    wrapper copies its output archive into the submit directory ($$([Iwd]))
+    itself, instead of returning it through the scheduler.
     """
     output_dir = Path(output_dir)
     config_run = config['run']
@@ -459,6 +464,16 @@ def prepare_condor_submission(config, output_dir, container_image_path, planned_
     job_replace_dict = {}
 
     job_replace_dict['container_image'] = container_image_path
+    if shared_filesystem:
+        # The image must exist at this path on every worker; HTCondor would
+        # otherwise send it from the submit host to each job.
+        job_replace_dict['transfer_container'] = 'transfer_container = false'
+        # The wrapper writes the archive to the production directory itself;
+        # an empty list returns nothing else (stdout, stderr and the log still return).
+        job_replace_dict['transfer_outputs'] = 'transfer_output_files = ""'
+    else:
+        job_replace_dict['transfer_container'] = ''
+        job_replace_dict['transfer_outputs'] = 'transfer_output_files = $(output_name).tar.gz'
 
     if run_email:
         job_replace_dict['notifications'] = f"notification = always\nnotify_user = {run_email}"
@@ -479,8 +494,15 @@ def prepare_condor_submission(config, output_dir, container_image_path, planned_
         raise ValueError('Cannot mix legacy and numeric-seed Condor jobs')
     request, cores_argument = condor_resources((resources or {}).get('cores'))
     job_replace_dict['resources'] = request
-    job_replace_dict['arguments'] = ('$(run_name) $(input_file) $(outputs) $(output_name) ' +
-                                     ('$(seed_file)' if legacy else '$(seed)') + cores_argument)
+    arguments = ('$(run_name) $(input_file) $(outputs) $(output_name) ' +
+                 ('$(seed_file)' if legacy else '$(seed)') + cores_argument)
+    if shared_filesystem:
+        if legacy:
+            raise ValueError('Legacy Condor plans cannot copy outputs from the worker')
+        # Sixth argument '-' means no slot CPU count; the seventh is the
+        # submit directory, evaluated from the job ad at match time.
+        arguments += ('' if cores_argument else ' -') + ' $$([Iwd])'
+    job_replace_dict['arguments'] = arguments
     job_replace_dict['transfer_inputs'] = '$(input_file),$(seed_file)' if legacy else '$(input_file)'
 
     # A single itemdata queue statement: HTCondor >= 25 rejects submit files
@@ -588,8 +610,10 @@ def _prepare_production(config, output, force=False):
 
     submit_file = None
     if run_mode in RUN_MODE_CONDOR_ALIASES:
+        execution['shared_filesystem'] = True
         submit_file = prepare_condor_submission(config, output_dir, image, jobs, manifest['production_id'],
-                                                resources=execution.get('resources'))
+                                                resources=execution.get('resources'),
+                                                shared_filesystem=True)
     manifest['execution'] = {'submit_file': submit_file, **execution}
     manifest['execution_input_sha256'] = {
         str(path.relative_to(output_dir)): file_sha256(path)

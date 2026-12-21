@@ -19,14 +19,58 @@ echo "output_name   = "${output_name}
 echo "output_file   = "${output_file}
 echo "seed          = "${5:-}
 echo "slot cpus     = "${6:-}
+echo "copy output to= "${7:-}
 echo ""
 
 job_dir=$PWD
+
+# Optional seventh argument: the production directory on the shared filesystem
+# (the job's Iwd). The job then copies its archive there itself instead of
+# returning it through the scheduler, and fails if the copy fails. The copy is
+# staged and published with a hard link, so it never replaces an existing file.
+publish_dir=${7:-}
+publish_output() {
+    local status=$? target pending
+    trap - EXIT
+    target=${publish_dir}/${output_file}
+    pending=${target}.pending
+    if [ ! -f "${job_dir}/${output_file}" ]; then
+        if [ "${status}" = 0 ]; then
+            echo "ERROR: no output archive ${output_file} to copy to ${publish_dir}" >&2
+            status=1
+        fi
+    elif cp -f -- "${job_dir}/${output_file}" "${pending}" &&
+         [ "$(stat -c %s -- "${pending}")" = "$(stat -c %s -- "${job_dir}/${output_file}")" ] &&
+         ln -- "${pending}" "${target}"; then
+        rm -f -- "${pending}" || echo "WARNING: could not remove ${pending}" >&2
+        rm -f -- "${job_dir}/${output_file}"
+        echo "Copied ${output_file} to ${publish_dir}, $(date)"
+    else
+        echo "ERROR: could not copy ${output_file} to ${publish_dir}" >&2
+        rm -f -- "${pending}"
+        status=1
+    fi
+    exit "${status}"
+}
+if [ -n "${publish_dir}" ]; then
+    if [[ "${publish_dir}" != /* ]] || [ ! -d "${publish_dir}" ] || [ ! -w "${publish_dir}" ]; then
+        echo "ERROR: output directory is not a writable absolute directory on this worker: ${publish_dir}" >&2
+        exit 1
+    fi
+    if [ -e "${publish_dir}/${output_file}" ]; then
+        echo "ERROR: output already exists, not overwriting: ${publish_dir}/${output_file}" >&2
+        exit 1
+    fi
+    trap publish_output EXIT
+fi
 
 echo "> Preparing input files "
 tar -xzmf "${input_file}" || exit 1
 seed=${5:-}
 cpus=${6:-}
+if [ "${cpus}" = - ]; then  # placeholder when the output directory follows
+    cpus=
+fi
 if [[ ! "$seed" =~ ^[1-9][0-9]{0,4}$ ]] || (( seed > 30080 )); then
     echo "ERROR: seed must be an integer from 1 to 30080" >&2
     exit 1

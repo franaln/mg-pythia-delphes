@@ -33,7 +33,7 @@ class TemplateTests(unittest.TestCase):
             path = Path(temporary) / 'job.sub'
             values = {key: 'example' for key in ('container_image', 'input_file', 'arguments',
                                                'notifications', 'requirements', 'jobs', 'transfer_inputs',
-                                               'resources')}
+                                               'resources', 'transfer_container', 'transfer_outputs')}
             create_file_from_template('job.sub', path, values)
             text = path.read_text()
             self.assertIn('job_name = $(Cluster)_$(Process)', text)
