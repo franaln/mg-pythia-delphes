@@ -116,17 +116,33 @@ def gridpack_keep_log_options(run_cards, commands):
     return ['set keep_log none']
 
 
-def survey_splitting_options(cores, run_cards, commands):
-    """'set survey_splitting <cores>' unless the user chose survey_splitting.
+LOOP_INDUCED_PROCESS = re.compile(
+    r'^[ \t]*(?:generate|add[ \t]+process)\b[^#\n]*\[[^\]#\n]*\bnoborn\b', re.MULTILINE | re.IGNORECASE)
+
+
+def is_loop_induced(texts):
+    """True when a generate/add process line (not a comment) uses [noborn=...]."""
+    return any(LOOP_INDUCED_PROCESS.search(text) for text in texts)
+
+
+def survey_splitting_options(cores, run_cards, commands, loop_induced):
+    """'set survey_splitting <cores>' for loop-induced processes, unless the user chose it.
 
     For loop-induced processes MadGraph splits each survey iteration of a
     channel into int(sqrt(nb_core)) jobs in multicore mode, so the tail of the
     survey, where one or two hard channels are left, keeps most cores idle.
     Splitting into as many jobs as cores keeps them busy, for a little extra
-    total CPU. Other processes ignore the parameter. 'slot' becomes the
-    MGPD_NB_CORE placeholder that the Condor wrapper fills with the slot CPUs.
+    total CPU. 'slot' becomes the MGPD_NB_CORE placeholder that the Condor
+    wrapper fills with the slot CPUs.
+
+    Other processes are left alone: MadGraph 3.5.6 applies survey_splitting to
+    every process when it is set, and the split survey (one iteration per
+    partial job) underestimates channels with more than one t-channel
+    propagator by a factor of about 3, because madevent normalises their first
+    iteration to the 3 it would have run (mgpd 0.7.0-0.7.4 set it for all).
     """
-    if cores is None or cores == 1 or user_sets_run_card('survey_splitting', run_cards, commands):
+    if (not loop_induced or cores is None or cores == 1
+            or user_sets_run_card('survey_splitting', run_cards, commands)):
         return []
     return ['set survey_splitting ' + ('MGPD_NB_CORE' if cores == 'slot' else str(cores))]
 
@@ -244,7 +260,10 @@ def prepare_sample_inputs(config, output_dir):
 
             options += get_config_options(config)
             run_cards = [path.read_text(errors='replace') for path in sorted(run_dir.rglob('*run_card*.dat'))]
-            options += survey_splitting_options(resolved_cores, run_cards, options + [run_mg5_str])
+            process_texts = [run_mg5_str] + [path.read_text(errors='replace')
+                                             for path in sorted(run_dir.rglob('*proc_card*.dat'))]
+            options += survey_splitting_options(resolved_cores, run_cards, options + [run_mg5_str],
+                                                is_loop_induced(process_texts))
             if stage == 'create':
                 options.append('set gridpack True')
                 options += gridpack_keep_log_options(run_cards, options + [run_mg5_str])
@@ -341,7 +360,8 @@ def prepare_sample_inputs(config, output_dir):
         config_options = get_config_options(config)
         mg_core_options = cores
         run_cards = [Path(config_cards['run']).read_text(errors='replace')] if 'run' in config_cards else []
-        config_options += survey_splitting_options(resolved_cores, run_cards, config_options + [process_str])
+        config_options += survey_splitting_options(resolved_cores, run_cards, config_options + [process_str],
+                                                   is_loop_induced([process_str]))
         if stage == 'create':
             config_options.append('set gridpack True')
             config_options += gridpack_keep_log_options(run_cards, config_options + [process_str])

@@ -254,10 +254,16 @@ preparations therefore also write both values into the process configuration
 For loop-induced processes (`[noborn=QCD]`) MadGraph splits each survey
 iteration of a channel into only `int(sqrt(nb_core))` jobs, so when one or two
 slow channels are left most cores sit idle. With more than one core, mgpd adds
-`set survey_splitting` with the core count (`slot` uses the slot's CPUs), so
-those channels use every core, for slightly more total CPU. Other processes
-ignore it. A `survey_splitting` line in the run card or `options.extra` is
+`set survey_splitting` with the core count (`slot` uses the slot's CPUs) to
+loop-induced processes only, so those channels use every core, for slightly more
+total CPU. A `survey_splitting` line in the run card or `options.extra` is
 respected instead.
+
+Do not set `survey_splitting` for processes without loops. MadGraph 3.5.6
+applies it to them too, and the split survey underestimates channels with more
+than one t-channel propagator by a factor of about 3, which biases the cross
+section and the event mix. mgpd 0.7.0-0.7.4 added it to every process run with
+more than one core; productions prepared with those versions can be affected.
 
 The former `expert` block (`expert.mode`, `expert.ncores`) has been removed;
 preparation and validation reject it with the `run.cores` replacement. Remove

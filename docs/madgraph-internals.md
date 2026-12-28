@@ -122,16 +122,30 @@ if run_card['survey_splitting'] != -1: splitted_grid = run_card['survey_splittin
 `survey_splitting` is a hidden run-card parameter (add the line
 `  12 = survey_splitting` to `run_card.dat`); it is honoured during gridpack
 creation and copied into the gridpack's run card. Total points per iteration are
-unchanged, only divided further. Non-loop-induced processes run one job per
-channel (grouped by `survey_nchannel_per_job`, default 2) with the iterations
-inside the Fortran integrator; `survey_splitting` does not apply.
+unchanged, only divided further. Without `survey_splitting`, non-loop-induced
+processes run one job per channel (grouped by `survey_nchannel_per_job`,
+default 2) with the iterations inside the Fortran integrator.
+
+The last line above applies to every process, not only loop-induced ones: when
+`survey_splitting` is set and more than one core is used, `submit_to_cluster`
+calls `submit_to_cluster_splitted` for any process, whose partial jobs run grid
+mode -2 with one iteration each. `madevent_driver.f` adds two iterations to
+channels with more than one t-channel propagator, and normalises the partial
+result, written after the first iteration, to three, so those channels come out
+about 3 times too low (seen in `run1_app.log` as `Number of events and
+iterations 333 1 1`, `T-channel found: 2`, then `about to integrate 10 333 3 1
+10 1`). Refine does not redo channels that already have enough events, so the
+error reaches the events; gridpacks store the same wrong survey.
 
 Splitting further trades some extra total CPU for shorter wall time. It helps
 when the active channels are fewer than the cores, typically the tail of the
 survey, where a single hard channel (even a tiny fraction of σ) can set the
-survey time. mgpd therefore sets `survey_splitting` to the job's core count
+survey time. mgpd therefore sets `survey_splitting` to the job's core count for
+loop-induced processes (a `generate`/`add process` line with `[noborn=...]`)
 whenever more than one core is used, unless the run card or `options.extra`
-sets it.
+sets it. For loop-induced processes MadGraph splits the survey in multicore
+mode anyway (`int(sqrt(nb_core))`, at least 2), so mgpd only changes how many
+partial jobs there are. mgpd 0.7.0-0.7.4 set it for every process.
 
 Gridpacks keep each channel's survey log twice (`G<n>/default_log.txt` and
 `run_01_log.txt`). With the OneLOop messages above these can reach gigabytes,

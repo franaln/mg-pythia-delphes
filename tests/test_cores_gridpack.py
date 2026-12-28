@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from mgpd.config import core_options, resolve_cores, resolve_disk, resolve_memory, validate_config
-from mgpd.preparation import prepare_condor_submission, prepare_production
+from mgpd.preparation import is_loop_induced, prepare_condor_submission, prepare_production
 from mgpd.recovery import prepare_recovery
 from mgpd.results import inspect_outputs
 from mgpd.storage import plan_sha256, write_manifest
@@ -403,10 +403,14 @@ class WorkerCoresTests(unittest.TestCase):
                 self.assertFalse((root / 'actual.mg5').exists())
 
 
+LOOP_PROCESS = 'import model loop_sm\ngenerate g g > h h [noborn=QCD]\nadd process g g > h h j [noborn=QCD]'
+
+
 class SurveySplittingTests(Fixture):
-    def run_mg5(self, run_card='', extra=None, **run):
+    def run_mg5(self, run_card='', extra=None, process=LOOP_PROCESS, **run):
         (self.root / 'run_card.dat').write_text(run_card)
         config = self.config(**run)
+        config['process'] = process
         if extra:
             config['options']['extra'] = extra
         name = f'production{len(list(self.root.glob("production*")))}'
@@ -426,6 +430,28 @@ class SurveySplittingTests(Fixture):
         created = self.run_mg5(cores=4, njobs=1, gridpack='create', outputs=['gridpack'])
         self.assertIn('\nset survey_splitting 4\n', created)
 
+    def test_processes_without_loops_are_not_split(self):
+        # MadGraph 3.5.6 applies survey_splitting to every process; the split
+        # survey underestimates channels with several t-channel propagators.
+        for process in ('generate p p > e+ e-',
+                        'generate p p > go go\nadd process p p > go go j  # [noborn=QCD] in a comment',
+                        'generate p p > t t~ [QCD]'):
+            with self.subTest(process=process):
+                self.assertNotIn('survey_splitting', self.run_mg5(process=process))
+                self.assertNotIn('survey_splitting', self.run_mg5(process=process, cores=4, njobs=1,
+                                                                  gridpack='create', outputs=['gridpack']))
+        self.assertIn('set survey_splitting 4', self.run_mg5(process='generate p p > e+ e-\n'
+                                                             'add process g g > h [noborn=QCD]', cores=4))
+        # An explicit user choice is still passed on unchanged.
+        self.assertIn('set survey_splitting 2', self.run_mg5(process='generate p p > e+ e-',
+                                                             extra='set survey_splitting 2', cores=8))
+
+    def test_is_loop_induced(self):
+        self.assertTrue(is_loop_induced(['generate g g > h h [noborn=QCD]']))
+        self.assertTrue(is_loop_induced(['  add process g g > z z [ noborn = QCD ] @2']))
+        self.assertFalse(is_loop_induced(['generate p p > t t~ [QCD]', '# generate g g > h [noborn=QCD]',
+                                          'generate p p > e+ e- # [noborn=QCD]']))
+
     def test_one_core_or_image_default_keeps_madgraph_splitting(self):
         self.assertNotIn('survey_splitting', self.run_mg5(cores=1))
         self.assertNotIn('survey_splitting', self.run_mg5(mode='local-apptainer'))
@@ -440,17 +466,19 @@ class SurveySplittingTests(Fixture):
         self.assertNotIn('set survey_splitting 8', run_mg5)
 
     def test_input_directory_runs_respect_their_run_card(self):
-        for card, expected in (('', True), ('  2 = survey_splitting\n', False)):
-            with self.subTest(card=card):
-                source = self.root / f'input{int(expected)}'
+        loop, plain = 'generate g g > h h [noborn=QCD]', 'generate p p > e+ e-'
+        for n, (process, card, expected) in enumerate(((loop, '', True), (loop, '  2 = survey_splitting\n', False),
+                                                       (plain, '', False))):
+            with self.subTest(process=process, card=card):
+                source = self.root / f'input{n}'
                 (source / 'Cards').mkdir(parents=True)
                 (source / 'Cards' / 'run_card.dat').write_text(card)
-                (source / 'run.mg5').write_text('generate g g > h h [noborn=QCD]\noutput RUN\nlaunch RUN\n'
+                (source / 'run.mg5').write_text(f'{process}\noutput RUN\nlaunch RUN\n'
                                                 'Cards/run_card.dat\ndone\n')
                 config = self.config(cores=4)
                 del config['process'], config['cards']
                 config['input_dir'] = str(source)
-                run_mg5 = read_member(Path(self.prepare(config, f'production_input{int(expected)}').output_dir)
+                run_mg5 = read_member(Path(self.prepare(config, f'production_input{n}').output_dir)
                                       / 'run_sample.tar.gz', 'run.mg5')
                 self.assertEqual('set survey_splitting 4' in run_mg5, expected)
 
