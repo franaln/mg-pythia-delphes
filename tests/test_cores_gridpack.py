@@ -16,6 +16,7 @@ from mgpd.recovery import prepare_recovery
 from mgpd.results import inspect_outputs
 from mgpd.storage import plan_sha256, write_manifest
 from mgpd.templates import load_template
+from mgpd import preparation as preparation_module
 from mgpd import recovery as recovery_module
 
 from image_fixtures import installed_image
@@ -57,13 +58,20 @@ class Fixture(unittest.TestCase):
         return config
 
     def prepare(self, config, name='production'):
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         with redirect_stdout(io.StringIO()):
             return prepare_production(config, self.root / name)
+
+    def shared(self, *names):
+        """Treat these directories under the test root as mounted on every worker."""
+        roots = tuple(str(self.root / name) for name in names)
+        return patch.object(preparation_module, 'SHARED_OUTPUT_ROOTS', roots)
 
 
 class CoresTests(Fixture):
     def test_condor_default_uses_every_cpu_of_the_matched_slot(self):
-        production = self.prepare(self.config())
+        with self.shared('production'):
+            production = self.prepare(self.config())
         directory = Path(production.output_dir)
         submit = (directory / production.submit_file).read_text()
         self.assertIn('$(seed) $$(Cpus) $$([Iwd])\n', submit)
@@ -193,14 +201,38 @@ class CoresTests(Fixture):
 
     def test_new_condor_plans_use_worker_images_and_copy_outputs_themselves(self):
         for cores, cpus in (('slot', '$$(Cpus)'), (2, '-')):
-            with self.subTest(cores=cores):
-                production = self.prepare(self.config(cores=cores), f'production-{cores}')
+            with self.subTest(cores=cores), self.shared('shared'):
+                production = self.prepare(self.config(cores=cores), f'shared/production-{cores}')
                 self.assertIs(production.manifest['execution']['shared_filesystem'], True)
+                self.assertIs(production.manifest['execution']['worker_image'], True)
                 submit = Path(production.output_dir, production.submit_file).read_text()
                 self.assertIn('\ntransfer_container = false\n', submit)
                 self.assertIn('\ntransfer_output_files = ""\n', submit)
                 self.assertIn('should_transfer_files = YES\n', submit)
                 self.assertIn(f'$(output_name) $(seed) {cpus} $$([Iwd])\n', submit)
+
+    def test_condor_plans_outside_shared_roots_return_outputs_through_condor(self):
+        # A link into the shared root counts by its target; a directory whose
+        # name only starts like the root does not.
+        (self.root / 'shared').mkdir()
+        (self.root / 'link').symlink_to(self.root / 'shared')
+        cases = (('home/production', False), ('shared-not/production', False), ('link/production', True))
+        for name, shared in cases:
+            with self.subTest(name=name), self.shared('shared'):
+                Path(self.root, name).parent.mkdir(exist_ok=True)
+                production = self.prepare(self.config(), name)
+                execution = production.manifest['execution']
+                self.assertIs(execution['shared_filesystem'], shared)
+                self.assertIs(execution['worker_image'], True)
+                submit = Path(production.output_dir, production.submit_file).read_text()
+                # Workers still start their local copy of the image in both cases.
+                self.assertIn('\ntransfer_container = false\n', submit)
+                if shared:
+                    self.assertIn('$(seed) $$(Cpus) $$([Iwd])\n', submit)
+                else:
+                    self.assertIn('\ntransfer_output_files = $(output_name).tar.gz\n', submit)
+                    self.assertIn('$(seed) $$(Cpus)\n', submit)
+                    self.assertNotIn('Iwd', submit)
 
     def test_submission_without_saved_shared_filesystem_returns_outputs_through_condor(self):
         jobs = [{'job_id': 'sample_00000', 'sample': 'sample', 'seed': 7, 'outputs': ['lhe']}]
@@ -213,41 +245,77 @@ class CoresTests(Fixture):
         self.assertNotIn('transfer_container', submit)
         self.assertNotIn('Iwd', submit)
 
-    def test_recovery_keeps_the_parent_output_delivery(self):
-        production = self.prepare(self.config())
+    def submitted(self, production, cluster):
         manifest = production.manifest
-        # A plan prepared before shared_filesystem has a wrapper that cannot copy its output.
-        del manifest['execution']['shared_filesystem']
         manifest.update(execution_attempt={'started_at': 'test'}, state='submitted',
-                        submission={'jobs': [{'job_id': job['job_id'], 'scheduler_id': f'9.{index}'}
+                        submission={'jobs': [{'job_id': job['job_id'], 'scheduler_id': f'{cluster}.{index}'}
                                              for index, job in enumerate(manifest['jobs'])]})
         manifest['plan_sha256'] = plan_sha256(manifest)
         write_manifest(production.output_dir, manifest)
+
+    def recover(self, production, name, job_id):
         status = {'jobs': [{'job_id': job['job_id'], 'state': 'failed', 'source': 'history'}
-                           for job in manifest['jobs']],
+                           for job in production.manifest['jobs']],
                   'query_errors': [], 'identity_checks_enabled': True}
         with patch.object(recovery_module, 'production_status', return_value=status), \
              redirect_stdout(io.StringIO()):
-            old = prepare_recovery(production.output_dir, self.root / 'retry-old', job_ids=['sample_00000'])
+            return prepare_recovery(production.output_dir, self.root / name, job_ids=[job_id])
+
+    def test_recovery_keeps_the_parent_output_delivery(self):
+        production = self.prepare(self.config())
+        # A plan prepared before shared_filesystem has a wrapper that cannot copy its output.
+        del production.manifest['execution']['shared_filesystem']
+        del production.manifest['execution']['worker_image']
+        self.submitted(production, 9)
+        with self.shared(''):
+            old = self.recover(production, 'retry-old', 'sample_00000')
         self.assertNotIn('shared_filesystem', old.manifest['execution'])
+        self.assertNotIn('worker_image', old.manifest['execution'])
         submit = Path(old.output_dir, old.submit_file).read_text()
         self.assertIn('transfer_output_files = $(output_name).tar.gz', submit)
+        self.assertNotIn('transfer_container', submit)
         self.assertNotIn('Iwd', submit)
 
-        current = self.prepare(self.config(), 'production-current')
-        manifest = current.manifest
-        manifest.update(execution_attempt={'started_at': 'test'}, state='submitted',
-                        submission={'jobs': [{'job_id': job['job_id'], 'scheduler_id': f'8.{index}'}
-                                             for index, job in enumerate(manifest['jobs'])]})
-        manifest['plan_sha256'] = plan_sha256(manifest)
-        write_manifest(current.output_dir, manifest)
-        with patch.object(recovery_module, 'production_status', return_value=status), \
-             redirect_stdout(io.StringIO()):
-            child = prepare_recovery(current.output_dir, self.root / 'retry-current', job_ids=['sample_00001'])
-        self.assertIs(child.manifest['execution']['shared_filesystem'], True)
+    def test_recovery_decides_output_delivery_from_its_own_directory(self):
+        # (parent under the shared root, recovery under it): the recovery copies
+        # its outputs itself only when its own directory is shared.
+        for parent_shared, child_shared in ((True, False), (False, True), (True, True), (False, False)):
+            with self.subTest(parent=parent_shared, child=child_shared), self.shared('shared'):
+                tag = f'{parent_shared:d}{child_shared:d}'
+                parent_name = ('shared/' if parent_shared else 'home/') + f'production-{tag}'
+                child_name = ('shared/' if child_shared else 'home/') + f'retry-{tag}'
+                for directory in ('shared', 'home'):
+                    (self.root / directory).mkdir(exist_ok=True)
+                parent = self.prepare(self.config(), parent_name)
+                self.assertIs(parent.manifest['execution']['shared_filesystem'], parent_shared)
+                self.submitted(parent, 8)
+                child = self.recover(parent, child_name, 'sample_00001')
+                execution = child.manifest['execution']
+                self.assertIs(execution['shared_filesystem'], child_shared)
+                self.assertIs(execution['worker_image'], True)
+                submit = Path(child.output_dir, child.submit_file).read_text()
+                self.assertIn('\ntransfer_container = false\n', submit)
+                if child_shared:
+                    self.assertIn('$$(Cpus) $$([Iwd])\n', submit)
+                    self.assertIn('transfer_output_files = ""', submit)
+                else:
+                    self.assertIn('transfer_output_files = $(output_name).tar.gz', submit)
+                    self.assertNotIn('Iwd', submit)
+
+    def test_recovery_of_plans_without_worker_image_keeps_worker_images(self):
+        # Plans of mgpd 0.7.2 and 0.7.3 record only shared_filesystem: true.
+        with self.shared('shared'):
+            (self.root / 'shared').mkdir()
+            parent = self.prepare(self.config(), 'shared/production')
+        del parent.manifest['execution']['worker_image']
+        self.submitted(parent, 7)
+        with self.shared('shared'):
+            child = self.recover(parent, 'home-retry', 'sample_00000')
+        self.assertEqual((child.manifest['execution']['shared_filesystem'],
+                          child.manifest['execution']['worker_image']), (False, True))
         submit = Path(child.output_dir, child.submit_file).read_text()
-        self.assertIn('$$(Cpus) $$([Iwd])\n', submit)
-        self.assertIn('transfer_output_files = ""', submit)
+        self.assertIn('\ntransfer_container = false\n', submit)
+        self.assertIn('transfer_output_files = $(output_name).tar.gz', submit)
 
     def test_recovery_keeps_the_parent_resources(self):
         production = self.prepare(self.config(cores=2))

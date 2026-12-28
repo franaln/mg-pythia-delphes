@@ -482,33 +482,69 @@ def condor_resources(cores):
     return '', ''
 
 
+# Directories that every Condor worker mounts, at the same path, inside the
+# job's container (JUPITER binds only /mnt/R5; /home is not visible there).
+# Jobs of a production under one of them copy their archive there themselves.
+SHARED_OUTPUT_ROOTS = ('/mnt/R5',)
+
+
+def on_shared_filesystem(directory, roots=None):
+    """Whether the resolved directory is inside one of the shared roots."""
+    directory = Path(directory).expanduser().resolve()
+    for root in SHARED_OUTPUT_ROOTS if roots is None else roots:
+        root = Path(root).resolve()
+        if directory == root or root in directory.parents:
+            return True
+    return False
+
+
+def condor_delivery(directory, execution=None):
+    """execution entries 'shared_filesystem' and 'worker_image' for a Condor plan.
+
+    execution is the parent plan's saved execution block for a recovery, None
+    for a new plan. Plans that record 'shared_filesystem' (True or False) carry
+    a wrapper able to copy its own output, so their recoveries decide again from
+    their own directory; older plans keep returning outputs through HTCondor.
+    """
+    if execution is not None and 'shared_filesystem' not in execution:
+        return {}
+    return {'shared_filesystem': on_shared_filesystem(directory), 'worker_image': True}
+
+
 def prepare_condor_submission(config, output_dir, container_image_path, planned_jobs, production_id=None,
-                              resources=None, shared_filesystem=False):
+                              resources=None, shared_filesystem=False, worker_image=None):
     """Render the submit file; no scheduler access is performed here.
 
     resources is the saved execution['resources'] (None for older plans).
     shared_filesystem is the saved execution['shared_filesystem'] (False for
-    older plans, whose frozen wrapper cannot copy its own output): workers then
-    use their local copy of the image (transfer_container = false) and the
+    older plans, whose frozen wrapper cannot copy its own output, and for
+    production directories that the workers do not mount): when True, the
     wrapper copies its output archive into the submit directory ($$([Iwd]))
     itself, instead of returning it through the scheduler.
+    worker_image is the saved execution['worker_image']; when True, workers
+    use their local copy of the image (transfer_container = false). Plans
+    saved before that key used it exactly when shared_filesystem was True.
     """
     output_dir = Path(output_dir)
     config_run = config['run']
     run_name = config_run['name']
     run_email = config_run.get('email', '')
     job_replace_dict = {}
+    if worker_image is None:
+        worker_image = shared_filesystem
 
     job_replace_dict['container_image'] = container_image_path
-    if shared_filesystem:
+    if worker_image:
         # The image must exist at this path on every worker; HTCondor would
         # otherwise send it from the submit host to each job.
         job_replace_dict['transfer_container'] = 'transfer_container = false'
+    else:
+        job_replace_dict['transfer_container'] = ''
+    if shared_filesystem:
         # The wrapper writes the archive to the production directory itself;
         # an empty list returns nothing else (stdout, stderr and the log still return).
         job_replace_dict['transfer_outputs'] = 'transfer_output_files = ""'
     else:
-        job_replace_dict['transfer_container'] = ''
         job_replace_dict['transfer_outputs'] = 'transfer_output_files = $(output_name).tar.gz'
 
     if run_email:
@@ -664,10 +700,14 @@ def _prepare_production(config, output, force=False):
 
     submit_file = None
     if run_mode in RUN_MODE_CONDOR_ALIASES:
-        execution['shared_filesystem'] = True
+        execution.update(condor_delivery(output_dir))
+        if not execution['shared_filesystem']:
+            print(f'- Output directory is not under {", ".join(SHARED_OUTPUT_ROOTS)}: '
+                  'HTCondor returns the output archives')
         submit_file = prepare_condor_submission(config, output_dir, image, jobs, manifest['production_id'],
                                                 resources=execution.get('resources'),
-                                                shared_filesystem=True)
+                                                shared_filesystem=execution['shared_filesystem'],
+                                                worker_image=execution['worker_image'])
     manifest['execution'] = {'submit_file': submit_file, **execution}
     manifest['execution_input_sha256'] = {
         str(path.relative_to(output_dir)): file_sha256(path)

@@ -5,7 +5,7 @@ import copy
 from datetime import datetime, timezone
 import uuid
 from .storage import execution_lock, file_sha256, plan_sha256, production_path, write_manifest
-from .preparation import prepare_condor_submission
+from .preparation import condor_delivery, prepare_condor_submission
 from .execution import load_prepared_production
 from .condor import production_status
 from .results import validate_production
@@ -142,15 +142,19 @@ def prepare_recovery(output_dir, output, job_ids=None, **policy):
                                   'parent_plan_sha256': parent.manifest['plan_sha256'],
                                   'job_ids': reservation['job_ids'], 'policy': plan['policy'],
                                   'selection': reservation['selection']}}
-            # Resources, gridpack identity and output delivery are frozen with
-            # the parent plan; plans prepared before these options lack the keys.
+            # Resources and gridpack identity are frozen with the parent plan;
+            # plans prepared before these options lack the keys.
             frozen = {key: copy.deepcopy(value) for key, value in parent.manifest['execution'].items()
-                      if key in ('resources', 'gridpack', 'shared_filesystem')}
+                      if key in ('resources', 'gridpack')}
             submit_file = None
             if mode in ('condor', 'jupiter'):
+                # Output delivery depends on where this recovery lives, which may
+                # differ from the parent; plans without the key keep their layout.
+                frozen.update(condor_delivery(child_dir, parent.manifest['execution']))
                 submit_file = prepare_condor_submission(child['config'], str(child_dir), child['image'], jobs, identity,
                                                         resources=frozen.get('resources'),
-                                                        shared_filesystem=frozen.get('shared_filesystem') is True)
+                                                        shared_filesystem=frozen.get('shared_filesystem') is True,
+                                                        worker_image=frozen.get('worker_image'))
             child['execution'] = {'submit_file': submit_file, **frozen}
             child['execution_input_sha256'] = {str(path.relative_to(child_dir)): file_sha256(path)
                                                for path in child_dir.rglob('*') if path.is_file()}

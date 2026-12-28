@@ -86,10 +86,22 @@ partitionable slots the HTCondor default request (128 MB) would be the limit. A 
 removed `expert` block fails validation with its replacement; saved manifests
 that contain it are never revalidated, so their execution and recovery work.
 
-New Condor plans record `manifest.execution.shared_filesystem: true`. Their
-submit file sets `transfer_container = false`, so each worker starts the pinned
-SIF from its own disk instead of receiving it from the schedd. It also sets
-`transfer_output_files = ""`. The submit file passes the job's `$$([Iwd])` (the
+New Condor plans record `manifest.execution.worker_image: true` and
+`shared_filesystem`. `worker_image` makes the submit file set
+`transfer_container = false`, so each worker starts the pinned SIF from its own
+disk instead of receiving it from the schedd. `shared_filesystem` is true when
+the resolved production directory lies under one of
+`preparation.SHARED_OUTPUT_ROOTS` (`/mnt/R5`, the only directory JUPITER's
+Condor configuration binds into job containers; `/home` is not visible there).
+Otherwise the plan returns `output_*.tar.gz` through
+`transfer_output_files = $(output_name).tar.gz` and passes no seventh argument.
+A recovery of a plan that has the `shared_filesystem` key (its wrapper can copy)
+decides it again from the recovery's own directory, which may be elsewhere
+than the parent's; plans of mgpd 0.7.2-0.7.3 lack `worker_image` and used it
+whenever `shared_filesystem` was true.
+
+With `shared_filesystem: true` the submit file sets
+`transfer_output_files = ""` and passes the job's `$$([Iwd])` (the
 production directory, evaluated at match time) as a seventh wrapper argument;
 the sixth is then `-` when the slot CPU count is not used.
 `should_transfer_files = YES` is kept so MadGraph, Pythia and Delphes work in
@@ -100,8 +112,9 @@ yet. On exit, after success or failure, it copies `output_*.tar.gz` to
 which never replaces an existing file. A failed copy makes the job exit 1; a job
 that ends without an archive exits non-zero. Before this change every archive
 returned through the schedd, so the file server saw a single NFS client. Plans
-without the key, and their recoveries, keep the previous layout, because their
-frozen wrapper cannot copy its output. Workers do not check that their copy of
+without the `shared_filesystem` key, and their recoveries, keep the previous
+layout (image and archive transferred by HTCondor), because their frozen
+wrapper cannot copy its output. Workers do not check that their copy of
 the SIF matches the pinned checksum: keep `/opt/images` identical on all nodes.
 
 Two steps keep single-threaded work off the end of each job. When no output
