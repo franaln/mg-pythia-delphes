@@ -295,14 +295,16 @@ never reach a release; uncommitted changes to tracked files are refused.
 `--version` verifies package metadata; the script does not fetch Git changes. Existing wheels are not overwritten. `--build` cannot be combined
 with installation/activation. `--python` selects the installed runtime, not the
 wheel builder. Core-only installations support Python 3.9+; MCP requires 3.11+.
+Jupiter has `/usr/bin/python3.12` and no `python3.11`; the shared environments
+use it.
 
 Stage the tested pair without changing current:
 
 ```bash
-sudo python3.11 scripts/deploy_shared.py --deploy-venv --version 0.7.4 \
+sudo /usr/bin/python3.12 scripts/deploy_shared.py --deploy-venv --version 0.7.4 \
   --wheel dist/0.7.4/mg_pythia_delphes-0.7.4-py3-none-any.whl \
   --mcp-wheel dist/0.7.4/mg_pythia_delphes_mcp-0.7.4-py3-none-any.whl \
-  --prefix /opt/venvs --python /usr/bin/python3.11
+  --prefix /opt/venvs --python /usr/bin/python3.12
 ```
 
 Existing environments are not reused or removed. Failed installations remain
@@ -319,7 +321,7 @@ user before selection:
 Activate both commands and create launchers:
 
 ```bash
-sudo python3.11 scripts/deploy_shared.py --update-current --version 0.7.4 \
+sudo /usr/bin/python3.12 scripts/deploy_shared.py --update-current --version 0.7.4 \
   --with-mcp --prefix /opt/venvs --create-wrapper --bin-dir /usr/local/bin
 ```
 
