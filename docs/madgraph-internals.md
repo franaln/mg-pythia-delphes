@@ -128,14 +128,35 @@ default 2) with the iterations inside the Fortran integrator.
 
 The last line above applies to every process, not only loop-induced ones: when
 `survey_splitting` is set and more than one core is used, `submit_to_cluster`
-calls `submit_to_cluster_splitted` for any process, whose partial jobs run grid
-mode -2 with one iteration each. `madevent_driver.f` adds two iterations to
-channels with more than one t-channel propagator, and normalises the partial
-result, written after the first iteration, to three, so those channels come out
-about 3 times too low (seen in `run1_app.log` as `Number of events and
-iterations 333 1 1`, `T-channel found: 2`, then `about to integrate 10 333 3 1
-10 1`). Refine does not redo channels that already have enough events, so the
-error reaches the events; gridpacks store the same wrong survey.
+calls `submit_to_cluster_splitted` for any process.
+
+### Partial jobs and t-channel propagators
+
+Partial jobs run grid mode -2 with one iteration each. `madevent_driver.f` adds
+two iterations to channels with more than one t-channel propagator, also in
+these jobs, and `dsample.f` then weights the points for three iterations. The
+job still stops after the first one and writes the unscaled sum to
+`grid_information`, from which `combine_grid.py` computes the cross section
+assuming one iteration, so those channels come out 3 times too low. In
+`run1_app.log` it is seen as `Number of events and iterations 333 1 1`,
+`T-channel found: 2`, then `about to integrate 10 333 3 1 10 1`; the cross
+section printed in the partial logs is rescaled and looks right.
+
+Three cases use partial jobs:
+
+- the survey of loop-induced processes on more than one core;
+- the refine of loop-induced processes, on any number of cores, so a correct
+  one-core survey is not enough;
+- the survey of any process with `survey_splitting` on more than one core.
+
+Refine does not redo channels that already have enough events, so a wrong
+survey reaches the events, and gridpacks store it. Channels with 0 or 1
+t-channel propagators (for example all of gg > hh and gg > hhj) are not affected.
+
+mgpd corrects `driver.f` before `launch` (`FIX_SPLIT_TCHANNEL` in
+`preparation.py`): the two iterations are not added when the grid mode
+(`use_cut`) is -2. Integrations that are not split do not change. The same
+change was proposed to MadGraph (issue 513, pull request 514).
 
 Splitting further trades some extra total CPU for shorter wall time. It helps
 when the active channels are fewer than the cores, typically the tail of the

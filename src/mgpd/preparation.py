@@ -64,6 +64,17 @@ LAUNCH = re.compile(r'^\s*launch(\s|$)')
 # mg5 session alone leaves one worker. Saving both keys there before launch
 # makes the session values effective.
 SAVE_CORE_OPTIONS = 'save options RUN/Cards/me5_configuration.txt run_mode nb_core'
+# MadGraph (2.9 to 3.8.1 at least) adds two iterations to channels with more than
+# one t-channel propagator, also in the partial jobs of a split integration (grid
+# mode -2), which do exactly one: their cross section comes out 3 times too low.
+# It affects loop-induced processes (split survey on several cores, and refine)
+# and any process with survey_splitting. Reported as mg5amcnlo/mg5amcnlo#513.
+# grep selects only drivers with the original condition: nothing changes in a
+# MadGraph that already has the fix, nor in NLO outputs, which have no driver.f.
+FIX_SPLIT_TCHANNEL = (
+    "shell grep -slF 'if (nb_tchannel.gt.1) then' RUN/SubProcesses/P*/driver.f | xargs -r sed -i"
+    r" -e 's/^      integer nb_tchannel$/&\n      integer use_cut\n      common \/to_weight\/use_cut/'"
+    " -e 's/if (nb_tchannel.gt.1) then/if (nb_tchannel.gt.1.and.use_cut.ne.-2) then/'")
 
 
 HEPMC_OUTPUT_LINE = re.compile(r'^(\s*HEPMCoutput:file\s*=\s*)(\S*)(.*)$', re.IGNORECASE)
@@ -135,11 +146,8 @@ def survey_splitting_options(cores, run_cards, commands, loop_induced):
     total CPU. 'slot' becomes the MGPD_NB_CORE placeholder that the Condor
     wrapper fills with the slot CPUs.
 
-    Other processes are left alone: MadGraph 3.5.6 applies survey_splitting to
-    every process when it is set, and the split survey (one iteration per
-    partial job) underestimates channels with more than one t-channel
-    propagator by a factor of about 3, because madevent normalises their first
-    iteration to the 3 it would have run (mgpd 0.7.0-0.7.4 set it for all).
+    Other processes are left alone: MadGraph does not split their survey unless
+    survey_splitting is set. The split jobs need FIX_SPLIT_TCHANNEL.
     """
     if (not loop_induced or cores is None or cores == 1
             or user_sets_run_card('survey_splitting', run_cards, commands)):
@@ -268,7 +276,8 @@ def prepare_sample_inputs(config, output_dir):
                 options.append('set gridpack True')
                 options += gridpack_keep_log_options(run_cards, options + [run_mg5_str])
                 run_mg5_str = gridpack_creation_run(run_mg5_str)
-            run_mg5_str = insert_before_launch(run_mg5_str, cores + ([SAVE_CORE_OPTIONS] if cores else []))
+            run_mg5_str = insert_before_launch(
+                run_mg5_str, cores + ([SAVE_CORE_OPTIONS] if cores else []) + [FIX_SPLIT_TCHANNEL])
 
             options_str = '\n'.join(options)
 
@@ -390,9 +399,9 @@ def prepare_sample_inputs(config, output_dir):
             }
 
             create_file_from_template('run.mg5', run_dir / 'run.mg5', replace_dict)
-            if mg_core_options:
-                text = (run_dir / 'run.mg5').read_text()
-                (run_dir / 'run.mg5').write_text(insert_before_launch(text, [SAVE_CORE_OPTIONS]))
+            text = (run_dir / 'run.mg5').read_text()
+            (run_dir / 'run.mg5').write_text(insert_before_launch(
+                text, ([SAVE_CORE_OPTIONS] if mg_core_options else []) + [FIX_SPLIT_TCHANNEL]))
 
 
     if stage == 'create':

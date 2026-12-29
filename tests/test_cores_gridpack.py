@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from mgpd.config import core_options, resolve_cores, resolve_disk, resolve_memory, validate_config
-from mgpd.preparation import is_loop_induced, prepare_condor_submission, prepare_production
+from mgpd.preparation import FIX_SPLIT_TCHANNEL, is_loop_induced, prepare_condor_submission, prepare_production
 from mgpd.recovery import prepare_recovery
 from mgpd.results import inspect_outputs
 from mgpd.storage import plan_sha256, write_manifest
@@ -80,7 +80,7 @@ class CoresTests(Fixture):
         # Interface options must precede the process and launch.
         self.assertLess(run_mg5.index('set run_mode 2\nset nb_core MGPD_NB_CORE\n'), run_mg5.index('output RUN'))
         # The values only reach madevent's job pool through the process configuration.
-        self.assertIn('output RUN\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN', run_mg5)
+        self.assertIn('output RUN\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\n' + FIX_SPLIT_TCHANNEL + '\nlaunch RUN', run_mg5)
         self.assertEqual(production.manifest['execution']['resources'], {'cores': 'slot', 'memory': 2048, 'disk': 2049})
 
     def test_integer_cores_request_and_use_that_many_cpus(self):
@@ -185,7 +185,7 @@ class CoresTests(Fixture):
         config['input_dir'] = str(source)
         production = self.prepare(config)
         run_mg5 = read_member(Path(production.output_dir) / 'run_sample.tar.gz', 'run.mg5')
-        self.assertIn('output RUN\nset run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN\nshower=Pythia8\n', run_mg5)
+        self.assertIn('output RUN\nset run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\n' + FIX_SPLIT_TCHANNEL + '\nlaunch RUN\nshower=Pythia8\n', run_mg5)
         (source / 'run.mg5').write_text('generate p p > e+ e-\noutput RUN\ndone\n')
         with self.assertRaisesRegex(ValueError, 'launch'):
             self.prepare(config, 'without-launch')
@@ -431,8 +431,7 @@ class SurveySplittingTests(Fixture):
         self.assertIn('\nset survey_splitting 4\n', created)
 
     def test_processes_without_loops_are_not_split(self):
-        # MadGraph 3.5.6 applies survey_splitting to every process; the split
-        # survey underestimates channels with several t-channel propagators.
+        # MadGraph applies survey_splitting to every process when it is set.
         for process in ('generate p p > e+ e-',
                         'generate p p > go go\nadd process p p > go go j  # [noborn=QCD] in a comment',
                         'generate p p > t t~ [QCD]'):
@@ -493,6 +492,61 @@ class SurveySplittingTests(Fixture):
         self.assertFalse(any('survey_splitting' in text for text in texts))
 
 
+class SplitTchannelFixTests(Fixture):
+    DRIVER = """      double precision t_before
+      logical fopened
+      integer nb_tchannel
+c      ncall =  ncall * max(1., min(3., (nb_tchannel+1.)/2.))
+      if (nb_tchannel.gt.1) then
+         itmax = itmax + 2
+      endif
+"""
+    FIXED = """      double precision t_before
+      logical fopened
+      integer nb_tchannel
+      integer use_cut
+      common /to_weight/use_cut
+c      ncall =  ncall * max(1., min(3., (nb_tchannel+1.)/2.))
+      if (nb_tchannel.gt.1.and.use_cut.ne.-2) then
+         itmax = itmax + 2
+      endif
+"""
+
+    def apply(self, drivers):
+        """Run the command as MadGraph's 'shell' does and return the driver files."""
+        root = Path(tempfile.mkdtemp(dir=self.root))
+        for name, text in drivers.items():
+            (root / 'RUN/SubProcesses' / name).mkdir(parents=True)
+            (root / 'RUN/SubProcesses' / name / 'driver.f').write_text(text)
+        self.assertTrue(FIX_SPLIT_TCHANNEL.startswith('shell '))
+        # MadGraph splits commands at ';' and drops what follows '#'.
+        self.assertNotRegex(FIX_SPLIT_TCHANNEL, '[;#\\n]')
+        result = subprocess.run(FIX_SPLIT_TCHANNEL[len('shell '):], shell=True, cwd=root,
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+        return {path.parent.name: path.read_text() for path in root.rglob('driver.f')}
+
+    def test_every_affected_driver_is_changed_once(self):
+        upstream = self.FIXED.replace('integer use_cut', 'integer           use_cut')
+        drivers = {'P1_gg_hgg': self.DRIVER, 'P2_qq_hqq': self.DRIVER, 'P3_fixed': upstream}
+        expected = {'P1_gg_hgg': self.FIXED, 'P2_qq_hqq': self.FIXED, 'P3_fixed': upstream}
+        self.assertEqual(self.apply(drivers), expected)
+        self.assertEqual(self.apply(expected), expected)
+
+    def test_output_without_driver_is_left_alone(self):
+        self.assertEqual(self.apply({}), {})
+
+    def test_every_generation_applies_it_between_output_and_launch(self):
+        # Refine of loop-induced processes is split with one core too.
+        for run in ({'cores': 1}, {'cores': 4}, {'mode': 'local-apptainer'},
+                    {'cores': 4, 'njobs': 1, 'gridpack': 'create', 'outputs': ['gridpack']}):
+            for process in (LOOP_PROCESS, 'generate p p > e+ e-'):
+                with self.subTest(run=run, process=process):
+                    text = SurveySplittingTests.run_mg5(self, process=process, **run)
+                    self.assertEqual(text.count(FIX_SPLIT_TCHANNEL + '\nlaunch RUN\n'), 1)
+                    self.assertLess(text.index('output RUN'), text.index(FIX_SPLIT_TCHANNEL))
+
+
 class GridpackTests(Fixture):
     def gridpack_config(self, **run):
         fake_gridpack(self.root / 'gridpack.tar.gz')
@@ -527,7 +581,7 @@ class GridpackTests(Fixture):
         del config['process'], config['cards']
         config['input_dir'] = str(source)
         run_mg5 = read_member(Path(self.prepare(config).output_dir) / 'run_sample.tar.gz', 'run.mg5')
-        self.assertIn('set run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\nlaunch RUN\nshower=OFF\nrun_card.dat\n', run_mg5)
+        self.assertIn('set run_mode 2\nset nb_core MGPD_NB_CORE\nsave options RUN/Cards/me5_configuration.txt run_mode nb_core\n' + FIX_SPLIT_TCHANNEL + '\nlaunch RUN\nshower=OFF\nrun_card.dat\n', run_mg5)
         for text in ('madspin', 'Pythia8', 'pythia8_card', 'Delphes', 'delphes_card'):
             self.assertNotIn(text, run_mg5)
         self.assertIn('set gridpack True', run_mg5)

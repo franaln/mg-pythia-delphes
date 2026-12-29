@@ -259,11 +259,18 @@ loop-induced processes only, so those channels use every core, for slightly more
 total CPU. A `survey_splitting` line in the run card or `options.extra` is
 respected instead.
 
-Do not set `survey_splitting` for processes without loops. MadGraph 3.5.6
-applies it to them too, and the split survey underestimates channels with more
-than one t-channel propagator by a factor of about 3, which biases the cross
-section and the event mix. mgpd 0.7.0-0.7.4 added it to every process run with
-more than one core; productions prepared with those versions can be affected.
+MadGraph (2.9 to 3.8.1 at least) has a bug in the integrations it splits into
+partial jobs: channels with two or more t-channel propagators get a cross
+section 3 times too low, which biases both the total and the event mix. It
+affects loop-induced processes, on any number of cores, and any other process
+that sets `survey_splitting`
+([issue 513](https://github.com/mg5amcnlo/mg5amcnlo/issues/513)). mgpd corrects
+the generated Fortran code (`RUN/SubProcesses/P*/driver.f`) with a `shell`
+command between `output RUN` and `launch RUN`; it changes nothing if MadGraph
+already has the fix. Productions and gridpacks prepared with earlier versions
+keep the error if they have such channels: loop-induced processes in every
+earlier version, and processes without loops run on more than one core in
+0.7.0-0.7.4. Prepare them again, including the gridpacks.
 
 The former `expert` block (`expert.mode`, `expert.ncores`) has been removed;
 preparation and validation reject it with the `run.cores` replacement. Remove
