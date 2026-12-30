@@ -24,6 +24,11 @@ echo ""
 
 job_dir=$PWD
 
+# HTCondor sets NVIDIA_VISIBLE_DEVICES=none in containers. MadGraph 3.8 takes any
+# value of these variables for a GPU list and then fails in loop-induced processes
+# (TypeError: unexpected keyword argument 'env'). These jobs only use CPUs.
+unset NVIDIA_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES MG5_GPU_VISIBLE_DEVICES
+
 # Optional seventh argument: the production directory on the shared filesystem
 # (the job's Iwd). The job then copies its archive there itself instead of
 # returning it through the scheduler, and fails if the copy fails. The copy is
