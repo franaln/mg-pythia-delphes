@@ -815,7 +815,7 @@ class GridpackWorkerTests(unittest.TestCase):
         if madspin == 'empty':
             decay = 'mkdir -p "$d"_decayed_1\n'
         (bin_dir / 'gridrun').write_text(
-            '#!/bin/bash\necho "$@" > ../gridrun.args\n'
+            '#!/bin/bash\n[ $# = 5 ] || exit 9  # as MadGraph 3.8.1\necho "$@" > ../gridrun.args\n'
             'd=madevent/Events/GridRun_$2\nmkdir -p "$d"\n'
             + ('' if no_events else 'echo parton | gzip > "$d"/unweighted_events.lhe.gz\n') + decay)
         (bin_dir / 'madevent').write_text(
@@ -855,7 +855,7 @@ class GridpackWorkerTests(unittest.TestCase):
             with self.subTest(decayed=decayed), tempfile.TemporaryDirectory() as tmp:
                 result, work = self.worker(Path(tmp), decayed)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((work / 'gridrun.args').read_text(), '25 321 1\n')
+                self.assertEqual((work / 'gridrun.args').read_text(), '25 321 1 1 2500\n')
                 run = 'GridRun_321' + ('_decayed_1' if decayed else '')
                 self.assertEqual((work / 'shower.seen').read_text(), f'pythia8 --no_default {run}\n')
                 self.assertTrue((work / 'me5.seen').read_text().endswith('\nrun_mode = 2\nnb_core = 3\n'))

@@ -295,7 +295,7 @@ class WorkerTests(Fixture):
                  if madspin else '')
         fail = f'[ "$2" = {fail_seed} ] && {{ echo "gridrun broke" >&2; exit 3; }}\n' if fail_seed else ''
         (bin_dir / 'gridrun').write_text(
-            '#!/bin/bash\n' + fail + 'echo "$@" > gridrun.args\n'
+            '#!/bin/bash\n[ $# = 5 ] || exit 9  # as MadGraph 3.8.1\n' + fail + 'echo "$@" > gridrun.args\n'
             'd=madevent/Events/GridRun_$2\nmkdir -p "$d"\necho "generate $1 events"\n'
             'python3 "$FAKE_LHE" "$d"/unweighted_events.lhe.gz "$1" "$2" average $((42000 + $2 % 100))\n' + decay)
         (bin_dir / 'madevent').write_text(
@@ -335,9 +335,9 @@ class WorkerTests(Fixture):
         self.assertEqual(running['stage'], 'event_generation')
         self.assertEqual(running['signal'], 'INFO: Running 3 parallel gridruns of 25 events in total')
         # Events split 9/8/8; seeds continue from the job seed and wrap at 30080.
-        self.assertEqual((work / 'gridpack/gridrun.args').read_text(), '9 30079 1\n')
-        self.assertEqual((work / 'gridpack_1/gridrun.args').read_text(), '8 30080 1\n')
-        self.assertEqual((work / 'gridpack_2/gridrun.args').read_text(), '8 1 1\n')
+        self.assertEqual((work / 'gridpack/gridrun.args').read_text(), '9 30079 1 1 2500\n')
+        self.assertEqual((work / 'gridpack_1/gridrun.args').read_text(), '8 30080 1 1 2500\n')
+        self.assertEqual((work / 'gridpack_2/gridrun.args').read_text(), '8 1 1 1 2500\n')
         self.assertEqual((work / 'shower.seen').read_text(), 'pythia8 --no_default GridRun_30079\n')
         expected = [f'#parton seed={seed} index={index}' for seed, n in ((30079, 9), (30080, 8), (1, 8))
                     for index in range(n)]

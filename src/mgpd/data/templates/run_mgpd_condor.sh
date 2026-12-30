@@ -160,6 +160,11 @@ if [ -z ${MG_DIR+x} ] ; then
     source /setup_mg_pythia_delphes.sh
 fi
 
+# gridrun arguments after the events and seed: granularity, processes and maximum
+# events per job. MadGraph 3.8.1 requires all of them; older versions read only
+# the granularity. The last one is MadGraph's default, unused with one process.
+gridrun_options=(1 1 2500)
+
 # A gridrun leaves GridRun_<seed>/unweighted_events.lhe.gz, but when the gridpack
 # runs MadSpin (MG 3.5.6) the undecayed file is left uncompressed. Compress it,
 # so later steps find it in one form.
@@ -197,7 +202,7 @@ run_parallel_gridruns() {
         echo "  gridrun ${i}: ${nevents_i} events, seed ${seed_i}, log gridrun_${i}.log"
         (cd "${dir}" &&
          export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
-         ./madevent/bin/gridrun "${nevents_i}" "${seed_i}" 1) > "gridrun_${i}.log" 2>&1 < /dev/null &
+         ./madevent/bin/gridrun "${nevents_i}" "${seed_i}" "${gridrun_options[@]}") > "gridrun_${i}.log" 2>&1 < /dev/null &
         pids+=($!)
         extra_log_paths+=("${job_dir}/gridrun_${i}.log")
         (( i > 0 )) && extra_log_paths+=("${job_dir}/${dir}/madevent")
@@ -268,7 +273,7 @@ if [ "${mgpd_mode}" = gridpack-run ]; then
     if (( gp_runs == 1 )); then
         if ! (cd gridpack &&
               export LD_LIBRARY_PATH=${LD_LIBRARY_PATH}:${PWD}/madevent/lib:${PWD}/HELAS/lib &&
-              ./madevent/bin/gridrun "${gp_nevents}" "${seed}" 1); then
+              ./madevent/bin/gridrun "${gp_nevents}" "${seed}" "${gridrun_options[@]}"); then
             echo "ERROR running the gridpack; returning its events and cards for diagnosis" >&2
             tar -czf "${output_file}" gridpack/madevent/Events gridpack/madevent/Cards cards gridpack_run.cfg
             exit 1
