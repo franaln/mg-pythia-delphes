@@ -1,60 +1,75 @@
-name: Build and Upload Container Images
+name: Build Container Image
 
+# Manual only: a build takes long, and publishing is a separate decision.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'images/**'
-      - 'data/**'
-      - 'scripts/create_images.py'
-      - '.dockerignore'
-      - '.github/workflows/build-singularity.yml'
   workflow_dispatch:
+    inputs:
+      version:
+        description: MadGraph version
+        type: choice
+        options: ['3.8.1', '3.5.6', '3.3.2']
+        default: '3.8.1'
+      revision:
+        description: Image revision, for example r0
+        type: string
+        required: true
+      publish:
+        description: Publish to ghcr.io and create a GitHub release
+        type: boolean
+        default: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  REVISION: ${{ inputs.revision }}
+  LOCK: ${{ inputs.version == '3.8.1' && 'images/sources-3.8.1.lock.json' || 'images/sources.lock.json' }}
+  REPOSITORY: ghcr.io/franaln/mg-pythia-delphes
 
 jobs:
-  build-singularity:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require reviewed source lock
         run: |
-          test -s images/sources.lock.json || {
-            echo '::error::Generate, review and commit images/sources.lock.json before running this workflow.'
+          test -s "$LOCK" || {
+            echo "::error::Generate, review and commit $LOCK before building $VERSION."
             exit 1
           }
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Install Apptainer
         run: |
           sudo add-apt-repository -y ppa:apptainer/ppa
           sudo apt-get update
           sudo apt-get install -y apptainer apptainer-suid
       - name: Populate verified host source cache
-        run: |
-          python3 images/sources.py cache --version 3.5.6 \
-            --lock images/sources.lock.json --cache dist/image-source-cache
+        run: python3 images/sources.py cache --version "$VERSION" --lock "$LOCK" --cache dist/image-source-cache
       - name: Build and check OCI and SIF images
         run: |
-          python3 scripts/create_images.py --version 3.5.6 --engine docker \
-            --repository ghcr.io/franaln/mg-pythia-delphes --build --sif --check
-      - uses: actions/upload-artifact@v4
+          python3 scripts/create_images.py --version "$VERSION" --revision "$REVISION" --engine docker \
+            --source-lock "$LOCK" --repository "$REPOSITORY" --build-jobs 4 --build --sif --check
+      - uses: actions/upload-artifact@v7
         with:
-          name: mgpd-3.5.6-images
-          path: dist/images/mg-pythia-delphes-3.5.6.sif*
-      - uses: docker/login-action@v3
+          name: mgpd-${{ inputs.version }}-${{ inputs.revision }}
+          path: dist/images/mg-pythia-delphes-*.sif*
+          retention-days: 7
+      - uses: docker/login-action@v4
+        if: inputs.publish
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish checked OCI image
+        if: inputs.publish
         run: |
-          python3 scripts/create_images.py --version 3.5.6 --engine docker \
-            --repository ghcr.io/franaln/mg-pythia-delphes --check --push
-      - uses: softprops/action-gh-release@v2
+          python3 scripts/create_images.py --version "$VERSION" --revision "$REVISION" --engine docker \
+            --repository "$REPOSITORY" --check --push
+      - uses: softprops/action-gh-release@v3
+        if: inputs.publish
         with:
-          files: dist/images/mg-pythia-delphes-3.5.6.sif*
-          tag_name: image-3.5.6-${{ github.run_number }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          files: dist/images/mg-pythia-delphes-*.sif*
+          tag_name: image-${{ inputs.version }}-${{ inputs.revision }}
+          make_latest: false

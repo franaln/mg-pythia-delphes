@@ -656,9 +656,12 @@ but must be prepared again before execution. Discovery and validation do not
 pull images, launch containers or submit jobs. Docker Hub listing uses
 `--repository namespace/name` (default `franaln/mg-pythia-delphes`).
 
-The GitHub workflow uses this same constructor with Docker and requires a
-reviewed `images/sources.lock.json` committed before running. It publishes image
-artifacts/releases under image-specific names, separate from package tags.
+GitHub runs the core and MCP tests on every push to `main` and pull request
+(`tests.yml`). Images are built there only on request (`build-singularity.yml`,
+"Run workflow"), with this same constructor and Docker. It needs the reviewed lock
+of that version committed, and leaves the SIF as an artifact for 7 days. With `publish` it also
+pushes to `ghcr.io` and creates a release named `image-VERSION-REVISION`, separate
+from the package tags.
 Neither the local tests nor a dry run build/publish real images.
 
 ## Shell completion
