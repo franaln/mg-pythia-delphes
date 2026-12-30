@@ -542,7 +542,7 @@ images/sources-new.lock.json` using the existing cache, review its diff and use
 `--source-lock images/sources-new.lock.json` for a test build. Do not edit a
 checksum merely to bypass a failed verification.
 
-If the reviewed lock exists but the host cache is absent (for example on CI),
+If the reviewed lock exists but the host cache is absent (for example in a new clone),
 populate it without changing the lock or its checksums:
 
 ```bash
@@ -656,12 +656,9 @@ but must be prepared again before execution. Discovery and validation do not
 pull images, launch containers or submit jobs. Docker Hub listing uses
 `--repository namespace/name` (default `franaln/mg-pythia-delphes`).
 
-GitHub runs the core and MCP tests on every push to `main` and pull request
-(`tests.yml`). Images are built there only on request (`build-singularity.yml`,
-"Run workflow"), with this same constructor and Docker. It needs the reviewed lock
-of that version committed, and leaves the SIF as an artifact for 7 days. With `publish` it also
-pushes to `ghcr.io` and creates a release named `image-VERSION-REVISION`, separate
-from the package tags.
+Images are built with this constructor on a local machine, not on GitHub, which
+only runs the core and MCP tests on every push to `main` and pull request
+(`.github/workflows/tests.yml`).
 Neither the local tests nor a dry run build/publish real images.
 
 ## Shell completion
