@@ -386,15 +386,87 @@ def check_madgraph_commands(config, base_directory=None):
                          '"output RUN" and "launch RUN" itself. Remove those lines.')
 
 
-MODEL_IMPORT = re.compile(r'^\s*import\s+model\s+(\S+)', re.IGNORECASE)
+# MadGraph guesses the format of 'import NAME': without one of these words it is a model.
+MODEL_IMPORT = re.compile(r'^\s*import\s+(?:model\s+)?(?!(?:model|model_v4|proc_v4|command|banner)(?:\s|$))(\S+)',
+                          re.IGNORECASE)
+MODEL_ADD = re.compile(r'^(\s*)add\s+model\s+([^\s-]\S*)(.*)$', re.IGNORECASE)
+MODELNAME_OPTION = re.compile(r'(?:^|\s)--?modelname(?=\s|$)')
 BUNDLED_PARAM_CARD = 'cards/param_card.dat'
 
 
 def imported_model(text):
-    """Model name of the last 'import model' command, or 'sm' (MadGraph's default)."""
-    models = [match[1] for match in (MODEL_IMPORT.match(line.split('#', 1)[0])
-                                     for line in str(text).splitlines()) if match]
-    return models[-1] if models else 'sm'
+    """Model in use after the last 'import model' or 'add model', or 'sm' (MadGraph's default)."""
+    model = 'sm'
+    for line in write_added_models_locally(text)[0].splitlines():
+        command = line.split('#', 1)[0].rstrip()
+        imported, output = MODEL_IMPORT.match(command), None
+        if MODEL_ADD.match(command):
+            output = re.search(r'\s--output=(\S+)', command)
+        if imported or output:
+            model = (imported or output)[1]
+    return model
+
+
+def _split_restriction(model):
+    """Split 'path/name-restriction', the last '-' of the name, as MadGraph does."""
+    head, slash, name = model.rstrip('/').rpartition('/')
+    name, dash, restriction = name.rpartition('-') if '-' in name else (name, '', '')
+    return head + slash + name, restriction
+
+
+def write_added_models_locally(text):
+    """Make 'add model' write to the job directory; return (text, changes).
+
+    'add model X' merges X into the current model and writes the result in
+    MadGraph's models directory, which is read-only in the images. With
+    --output it can write elsewhere, but it then drops the restriction of the
+    current model, so the merged model is imported again with it. This gives the
+    same model as the original command in a writable MadGraph. Lines with an
+    explicit --output are the user's choice and stay as they are.
+    """
+    model, options = 'sm', ''
+    lines, changes = [], []
+    for line in str(text).splitlines():
+        command = line.split('#', 1)[0].rstrip()
+        imported, added = MODEL_IMPORT.match(command), MODEL_ADD.match(command)
+        if imported:
+            model = imported[1]
+            options = ' --modelname' if MODELNAME_OPTION.search(command) else ''
+        elif added and ';' not in command and '--fock_states_only' not in command:
+            output = re.search(r'\s--output=(\S+)', command)
+            if output:
+                model = output[1]
+            elif not model.startswith('-'):  # not 'import model --last'
+                base, restriction = _split_restriction(model)
+                merged = f'./{Path(base).name}__{Path(added[2]).name}'
+                model = f'{merged}-{restriction}' if restriction else merged
+                new = [f'{command} --output={merged}', f'{added[1]}import model {model}{options}']
+                lines += new
+                changes.append((command.strip(), [x.strip() for x in new]))
+                continue
+        lines.append(line)
+    return ('\n'.join(lines) + '\n' if changes else str(text)), changes
+
+
+def lost_restrictions(text):
+    """'add model' lines whose --output drops a restriction that is not imported again."""
+    model, pending, lost = 'sm', None, []
+    for line in str(text).splitlines():
+        command = line.split('#', 1)[0].rstrip()
+        imported, added = MODEL_IMPORT.match(command), MODEL_ADD.match(command)
+        if imported:
+            model, pending = imported[1], None
+        elif added and '--fock_states_only' not in command:
+            output = re.search(r'\s--output=(\S+)', command)
+            restriction = _split_restriction(model)[1]
+            if output:
+                if restriction:
+                    pending = (command.strip(), restriction, f'import model {output[1]}-{restriction}')
+                model = output[1]
+        elif pending and re.match(r'\s*(generate|add\s+process)\s', command, re.IGNORECASE):
+            lost.append(pending)
+            pending = None
+    return lost
 
 
 def uses_bundled_param_card_model(model):
@@ -418,12 +490,13 @@ def config_warnings(config, base_directory=None):
     """Non-blocking problems MadGraph would only report after submission.
 
     Currently: the process imports a model other than sm while cards.param is
-    the bundled sm card. Complete input directories/files are not inspected.
+    the bundled sm card, or 'add model --output' drops the restriction of the
+    model. Complete input directories/files are not inspected.
     """
     if any(key in config for key in ('input_dirs', 'input_dir', 'input_files')):
         return []
     cards = config.get('cards')
-    if not isinstance(cards, dict) or 'param' not in cards:
+    if not isinstance(cards, dict):
         return []
 
     def resolve(path):
@@ -437,12 +510,13 @@ def config_warnings(config, base_directory=None):
             return []
     else:
         text = config.get('process', '')
+    warnings = [f'"{command}" drops the restriction {restriction} of the model. Add "{fix}" after it to keep it.'
+                for command, restriction, fix in lost_restrictions(text)]
     model = imported_model(text)
-    if uses_bundled_param_card_model(model):
-        return []
+    if 'param' not in cards or uses_bundled_param_card_model(model):
+        return warnings
     param = cards['param']
     entries = param.items() if isinstance(param, dict) else [(None, param)]
-    warnings = []
     for sample, card in entries:
         if is_bundled_param_card(resolve(card)):
             key = 'cards.param' if sample is None else f'cards.param.{sample}'

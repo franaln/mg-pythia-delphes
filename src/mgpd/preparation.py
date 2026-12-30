@@ -23,7 +23,7 @@ from .storage import (
 from .config import (core_options, get_config_options, gridpack_mode, resolve_gridruns,
                      resolve_container_image, resolve_cores, resolve_disk, resolve_memory,
                      resolve_run_mode,
-                     validate_config)
+                     validate_config, write_added_models_locally)
 
 RUN_MODE_CONDOR_ALIASES = ('condor', 'jupiter')
 
@@ -365,6 +365,9 @@ def prepare_sample_inputs(config, output_dir):
         elif 'process' in config:
             print(f'- Using process from config file')
             process_str = config['process']
+        process_str, added_models = write_added_models_locally(process_str)
+        for command, replacement in added_models:
+            print(f'- The image is read-only: replacing "{command}" with "{"; ".join(replacement)}"')
 
         config_options = get_config_options(config)
         mg_core_options = cores
