@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "files": {
+    "root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz": {
+      "url": "https://root.cern/download/root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz",
+      "sha256": "963593c557a059f4409038fd8142103a5bf2f1b718c43d409df9e07ea7877acd"
+    },
+    "MG5_aMC_v3.8.1.tar.gz": {
+      "url": "https://launchpad.net/mg5amcnlo/3.0/3.8.x/+download/MG5_aMC_v3.8.1.tar.gz",
+      "sha256": "281b9055af99f45217dc99378c520215f3129e65a9ab2fde6636e274aa6cd692"
+    },
+    "HepMC-HEPMC_02_06_09.tar.gz": {
+      "url": "https://gitlab.cern.ch/hepmc/HepMC/-/archive/HEPMC_02_06_09/HepMC-HEPMC_02_06_09.tar.gz",
+      "sha256": "e589a823b5e35cdf9ad30f361fd0fcb97ea0cd38534aa5f0e147656e6dcc9fd3"
+    },
+    "fastjet-3.4.2.tar.gz": {
+      "url": "https://fastjet.fr/repo/fastjet-3.4.2.tar.gz",
+      "sha256": "b3d33155b55ce43f420cd6d99b525acf7bdc2593a7bb7ea898a9ddb3d8ca38e3"
+    },
+    "LHAPDF-6.5.5.tar.gz": {
+      "url": "https://lcgpackages.web.cern.ch/tarFiles/sources/MCGeneratorsTarFiles/LHAPDF-6.5.5.tar.gz",
+      "sha256": "641d5ea0942b79e4447e15e5a33491ff3c7032d71d618119935e14ad27f5e3a5"
+    },
+    "pythia8306.tgz": {
+      "url": "https://gitlab.com/Pythia8/releases/-/archive/pythia8306/releases-pythia8306.tar.gz",
+      "sha256": "edd92f9c5d5d3d4b49f371cdd73c9b6cc20417cdd07fc40646c00c1df71c40e8"
+    },
+    "Delphes-3.5.0.tar.gz": {
+      "url": "https://github.com/delphes/delphes/archive/refs/tags/3.5.0.tar.gz",
+      "sha256": "30a2536e0c8f47d633ecf3b4d51ec9924af54538e492470ad47b4ed34342f063"
+    },
+    "MG5aMC_PY8_interface_V1.3.tar.gz": {
+      "url": "https://madgraph.mi.infn.it/Downloads/MG5aMC_PY8_interface/MG5aMC_PY8_interface_V1.3.tar.gz",
+      "sha256": "1a7a62e96207701f9a8a44fec01426b7f474b580ba2c4fbb82ecd0d83fcea332"
+    },
+    "TAUOLA.1.1.9-LHC.tar.gz": {
+      "url": "https://tauolapp.web.cern.ch/resources/TAUOLA.1.1.9/TAUOLA.1.1.9-LHC.tar.gz",
+      "sha256": "4eb69f38bc0163568034f95b47d1ae461becbff9935921d57e49d3583cb3c158"
+    },
+    "NNPDF23_nlo_as_0119.tar.gz": {
+      "url": "https://lhapdfsets.web.cern.ch/lhapdfsets/current/NNPDF23_nlo_as_0119.tar.gz",
+      "sha256": "21bf29466a019303dad930513eb100e358e4b837bbaf419a36be43d51a8f44ec"
+    },
+    "NNPDF23_lo_as_0130_qed.tar.gz": {
+      "url": "https://lhapdfsets.web.cern.ch/lhapdfsets/current/NNPDF23_lo_as_0130_qed.tar.gz",
+      "sha256": "60d3c1df1c31e5840f91f4217163ae30a256b9291a5adc894882e86607ef5d63"
+    },
+    "NNPDF30_nlo_as_0118.tar.gz": {
+      "url": "https://lhapdfsets.web.cern.ch/lhapdfsets/current/NNPDF30_nlo_as_0118.tar.gz",
+      "sha256": "35b7ac669a08d9575a3bfffd155145c86b49f9d72eabb8333c2dc111c5c2a12c"
+    },
+    "NNPDF30_nlo_as_0118_hessian.tar.gz": {
+      "url": "https://lhapdfsets.web.cern.ch/lhapdfsets/current/NNPDF30_nlo_as_0118_hessian.tar.gz",
+      "sha256": "b7ea8c323e11f82ea462c8749e70d22bc74054699d384d6b0e993101d8170d41"
+    },
+    "PDF4LHC15_nnlo_mc.tar.gz": {
+      "url": "https://lhapdfsets.web.cern.ch/lhapdfsets/current/PDF4LHC15_nnlo_mc.tar.gz",
+      "sha256": "77c4664bf664888ed40f0f63729ccf8ab5a019ded24e120a8fe5863ef674d630"
+    },
+    "PDF4LHC21_mc.tar.gz": {
+      "url": "https://lhapdfsets.web.cern.ch/lhapdfsets/current/PDF4LHC21_mc.tar.gz",
+      "sha256": "3ef35ae342286ef4e0cae0a037d5afb25650cfd524dddf4173a38aebcee4cb9d"
+    }
+  }
+}

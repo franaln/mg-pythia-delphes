@@ -16,7 +16,7 @@ import tempfile
 import uuid
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-VERSIONS = ('3.3.2', '3.5.6')
+VERSIONS = ('3.3.2', '3.5.6', '3.8.1')
 
 # A quick installation check, not an event-generation / physics validation.
 CHECK = '''source /setup_mg_pythia_delphes.sh
@@ -356,7 +356,7 @@ def main(argv=None):
 
     arguments = argparse.ArgumentParser(description=__doc__)
     arguments.add_argument('--version', choices=VERSIONS, action='append', required=True,
-                        help='MadGraph version; repeat to process both supported versions')
+                        help='MadGraph version; repeat to process several')
     arguments.add_argument('--revision', help='Optional image revision, e.g. r1 (tag becomes 3.5.6-r1)')
     arguments.add_argument('--engine', choices=('podman', 'docker'), default='podman')
     arguments.add_argument('--build-jobs', type=int, help='Parallel compilation jobs')

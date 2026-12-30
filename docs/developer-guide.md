@@ -498,8 +498,20 @@ select `--engine docker` elsewhere. Podman builds explicitly use `--format docke
 so the Dockerfile `SHELL` instruction is preserved. If building directly with
 Podman, pass the same flag; OCI-format cached layers may have lost the Bash
 configuration, so use `--no-cache` once when retrying a build affected by this. The recipes use x86_64 ROOT binaries, so
-build on Jupiter. Supported MadGraph versions are 3.3.2 and 3.5.6; do not use
-`latest`.
+build on Jupiter. Supported MadGraph versions are 3.3.2, 3.5.6 and 3.8.1; do not
+use `latest`.
+
+The 3.8.1 recipe keeps the tools of 3.5.6 except for what MadGraph's Python 3.10
+requirement brings: Ubuntu 22.04, its ROOT 6.30.06 binary and LHAPDF 6.5.5. It
+applies `images/mg_split_tchannel.patch` (see
+[MadGraph internals](madgraph-internals.md#partial-jobs-and-t-channel-propagators)),
+to be removed when a MadGraph release includes the fix. Its sources have their
+own reviewed lock, so pass it when building:
+
+```bash
+python scripts/create_images.py --version 3.8.1 --revision r0 --build-jobs 4 \
+  --source-lock images/sources-3.8.1.lock.json --build --sif --check
+```
 
 ### Capture/review the source lock
 
@@ -573,7 +585,8 @@ checks tools, ROOT import, MadGraph version, FastJet/LHAPDF and two common PDF
 sets, against OCI and any generated/existing SIF. Existing SIFs must match their
 recorded checksum/identity. `--replace` explicitly permits replacing outputs.
 
-These checks do not generate events. Run the local full-chain and merge tests
+These checks do not generate events or test loops: also run a loop-induced
+process, which needs ninja and collier at run time. Run the local full-chain and merge tests
 above against the candidate SIF as a normal user. Test Condor before replacing
 the recommended cluster alias. Use an explicit revision or candidate SIF path
 for acceptance tests before promotion.

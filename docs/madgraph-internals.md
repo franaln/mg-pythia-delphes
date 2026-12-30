@@ -176,6 +176,22 @@ logs when storing the run, so none reach the gridpack (they are still written
 while the survey runs). mgpd adds `set keep_log none` to gridpack creations
 unless the run card or `options.extra` sets `keep_log`.
 
+## Event weights since MadGraph 3.8.1
+
+Unweighting picks a maximum weight that a few events exceed. Up to 3.8.0 those
+events were written with the common weight, which slightly depletes the regions
+they come from. 3.8.1 writes them with their larger weight and rescales the
+sample so that the average is still the cross section (`event_norm = average`).
+For example, 15 of 2000 `u d > u d g` events had weights up to 2.2 times the
+common one. "Unweighted" files from 3.8.1 therefore need their weights:
+
+- `mgpd analyze`: use `input.weights.mode: nominal`, not `unit`;
+- LHCO files store no weights, so they cannot recover them: use LHE or ROOT;
+- merging: the `merge.pl` of older versions gives every event the same weight.
+  Merging a production uses its own image; for loose archives pass the 3.8.1
+  image with `--image`, because the default is 3.5.6. Parallel gridruns use the
+  `merge.pl` in the gridpack.
+
 ## Where the time goes: CPU, not disk
 
 Survey jobs evaluate the matrix element at millions of phase-space points and

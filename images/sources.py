@@ -33,7 +33,21 @@ TOOLS = {
         'Delphes-3.5.0.tar.gz': 'https://github.com/delphes/delphes/archive/refs/tags/3.5.0.tar.gz',
         'MG5aMC_PY8_interface_V1.3.tar.gz': 'https://madgraph.mi.infn.it/Downloads/MG5aMC_PY8_interface/MG5aMC_PY8_interface_V1.3.tar.gz',
         'TAUOLA.1.1.9-LHC.tar.gz': 'https://tauolapp.web.cern.ch/resources/TAUOLA.1.1.9/TAUOLA.1.1.9-LHC.tar.gz',
-    }
+    },
+
+    # Ubuntu 22.04 for its Python 3.10, which needs LHAPDF 6.5.5; other tools as in 3.5.6.
+    '3.8.1': {
+        'root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz': 'https://root.cern/download/root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz',
+        'MG5_aMC_v3.8.1.tar.gz': 'https://launchpad.net/mg5amcnlo/3.0/3.8.x/+download/MG5_aMC_v3.8.1.tar.gz',
+        'HepMC-HEPMC_02_06_09.tar.gz': 'https://gitlab.cern.ch/hepmc/HepMC/-/archive/HEPMC_02_06_09/HepMC-HEPMC_02_06_09.tar.gz',
+        'fastjet-3.4.2.tar.gz': 'https://fastjet.fr/repo/fastjet-3.4.2.tar.gz',
+        # CERN mirror: lhapdf.hepforge.org answers scripts with an anti-bot page.
+        'LHAPDF-6.5.5.tar.gz': 'https://lcgpackages.web.cern.ch/tarFiles/sources/MCGeneratorsTarFiles/LHAPDF-6.5.5.tar.gz',
+        'pythia8306.tgz': 'https://gitlab.com/Pythia8/releases/-/archive/pythia8306/releases-pythia8306.tar.gz',
+        'Delphes-3.5.0.tar.gz': 'https://github.com/delphes/delphes/archive/refs/tags/3.5.0.tar.gz',
+        'MG5aMC_PY8_interface_V1.3.tar.gz': 'https://madgraph.mi.infn.it/Downloads/MG5aMC_PY8_interface/MG5aMC_PY8_interface_V1.3.tar.gz',
+        'TAUOLA.1.1.9-LHC.tar.gz': 'https://tauolapp.web.cern.ch/resources/TAUOLA.1.1.9/TAUOLA.1.1.9-LHC.tar.gz',
+    },
 }
 
 PDFS = [
@@ -48,7 +62,7 @@ PDFS = [
 
 def catalog(version):
 
-    if version not in ('3.3.2', '3.5.6'):
+    if version not in TOOLS:
         raise ValueError('Unsupported MadGraph version')
 
     files = TOOLS[version].copy()
@@ -166,17 +180,17 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
 
     lock = commands.add_parser('lock', help='Capture hashes from HTTPS sources/cache; review before trusting')
-    lock.add_argument('--version', choices=('3.3.2', '3.5.6'), action='append', required=True)
+    lock.add_argument('--version', choices=tuple(TOOLS), action='append', required=True)
     lock.add_argument('--output', type=Path, required=True)
     lock.add_argument('--cache', type=Path, required=True)
 
     checker = commands.add_parser('check', help='Validate the complete lock offline before building')
-    checker.add_argument('--version', choices=('3.3.2', '3.5.6'), action='append', required=True)
+    checker.add_argument('--version', choices=tuple(TOOLS), action='append', required=True)
     checker.add_argument('--lock', type=Path, required=True)
     checker.add_argument('--cache', type=Path, help='Also verify local cached archives')
 
     cacher = commands.add_parser('cache', help='Populate host cache from an existing reviewed lock')
-    cacher.add_argument('--version', choices=('3.3.2', '3.5.6'), action='append', required=True)
+    cacher.add_argument('--version', choices=tuple(TOOLS), action='append', required=True)
     cacher.add_argument('--lock', type=Path, required=True)
     cacher.add_argument('--cache', type=Path, required=True)
 

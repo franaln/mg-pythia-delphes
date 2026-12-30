@@ -65,12 +65,12 @@ class CheckedImageTests(unittest.TestCase):
             root = Path(temporary); cache = root / 'cache'; cache.mkdir()
             payload = self.archive()
             files = {}
-            for version in ('3.3.2', '3.5.6'):
+            for version in sources.TOOLS:
                 files.update(sources.catalog(version))
             for filename in files:
                 (cache / filename).write_bytes(payload)
             lock = root / 'lock.json'
-            self.assertEqual(sources.main(['lock', '--version', '3.3.2', '--version', '3.5.6',
+            self.assertEqual(sources.main(['lock', *(arg for version in sources.TOOLS for arg in ('--version', version)),
                                           '--cache', str(cache), '--output', str(lock)]), 0)
             entries = json.loads(lock.read_text())['files']
             self.assertEqual(set(entries), set(files))
@@ -97,7 +97,7 @@ class CheckedImageTests(unittest.TestCase):
                 self.assertEqual(sources.main(['check', '--version', '3.5.6', '--lock', str(lock)]), 0)
 
     def test_pythia_run_expands_to_catalog_url_in_both_recipes(self):
-        for version in ('3.3.2', '3.5.6'):
+        for version in sources.TOOLS:
             recipe = (CHECKED / f'mg-pythia-delphes-{version}.Dockerfile').read_text()
             joined = '\n'.join(line for line in recipe.splitlines() if not line.lstrip().startswith('#')).replace('\\\n', '')
             command = next(line[4:] for line in joined.splitlines() if line.startswith('RUN ') and 'fetch-source' in line and 'pythia${PYTHIA_VERSION}.tgz' in line)
@@ -114,7 +114,7 @@ class CheckedImageTests(unittest.TestCase):
                 self.assertEqual(url, sources.catalog(version)[name])
 
     def test_delphes_url_and_extraction_do_not_depend_on_archive_root_name(self):
-        for version in ('3.3.2', '3.5.6'):
+        for version in sources.TOOLS:
             recipe = (CHECKED / f'mg-pythia-delphes-{version}.Dockerfile').read_text()
             joined = '\n'.join(line for line in recipe.splitlines() if not line.lstrip().startswith('#')).replace('\\\n', '')
             command = next(line[4:] for line in joined.splitlines() if line.startswith('RUN ') and 'fetch-source' in line and 'Delphes-${DELPHES_VERSION}.tar.gz' in line)
@@ -192,12 +192,12 @@ class CheckedImageTests(unittest.TestCase):
                 if line.startswith('RUN ') and ('fetch-source ' in line or 'bash ${INSTALL_DIR}/scripts/download_pdf.sh ' in line):
                     self.assertIn('from=mgpd_sources', line)
                     self.assertIn('target=/opt/mgpd-source-cache,ro ', line)
-            final_stage = text.split('FROM ubuntu:20.04', 1)[1]
+            final_stage = re.split(r'^FROM ubuntu:\S+$', text, maxsplit=1, flags=re.M)[1]
             self.assertNotIn('COPY --from=mgpd_sources', final_stage)
 
     def test_catalog_pdf_names_match_recipes_and_do_not_mutate_tools(self):
         original = copy.deepcopy(sources.TOOLS)
-        for version in ('3.3.2', '3.5.6'):
+        for version in sources.TOOLS:
             recipe = (CHECKED / f'mg-pythia-delphes-{version}.Dockerfile').read_text()
             names = set(re.findall(r'download_pdf.sh ([A-Za-z0-9_]+)', recipe))
             expected = {'NNPDF23_nlo_as_0119', 'NNPDF23_lo_as_0130_qed',
@@ -221,16 +221,17 @@ class CheckedImageTests(unittest.TestCase):
             self.assertIn('ARG SOURCE_LOCK=images/sources.lock.json', content)
 
     def test_recipes_keep_versions_and_all_run_instructions_parse(self):
-        for version in ('3.3.2', '3.5.6'):
+        for version in sources.TOOLS:
             new = (CHECKED / f'mg-pythia-delphes-{version}.Dockerfile').read_text()
             versions = lambda text: dict(re.findall(r'^ARG (\w*VERSION)=(.*)$', text, re.M))
             expected = {'MG_VERSION': version, 'HEPMC_VERSION': '02_06_09',
                         'PYTHIA_VERSION': '8306', 'DELPHES_VERSION': '3.5.0',
                         'MG5aMC_PY8_INTERFACE_VERSION': '1.3',
                         'FASTJET_VERSION': '3.3.4' if version == '3.3.2' else '3.4.2',
-                        'LHAPDF_VERSION': '6.3.0' if version == '3.3.2' else '6.5.1',
-                        'ROOT_VERSION': 'root_v6.24.02.Linux-ubuntu20-x86_64-gcc9.3.tar.gz' if version == '3.3.2'
-                                        else 'root_v6.30.06.Linux-ubuntu20.04-x86_64-gcc9.4.tar.gz'}
+                        'LHAPDF_VERSION': {'3.3.2': '6.3.0', '3.5.6': '6.5.1', '3.8.1': '6.5.5'}[version],
+                        'ROOT_VERSION': {'3.3.2': 'root_v6.24.02.Linux-ubuntu20-x86_64-gcc9.3.tar.gz',
+                                         '3.5.6': 'root_v6.30.06.Linux-ubuntu20.04-x86_64-gcc9.4.tar.gz',
+                                         '3.8.1': 'root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz'}[version]}
             self.assertEqual(versions(new), expected)
             self.assertNotRegex(new, r'(?:RUN|&&|;)\s*wget\s')
             self.assertNotIn('--from=503', new)
