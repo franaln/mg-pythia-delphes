@@ -23,6 +23,12 @@ from .analysis import plan_analysis, run_analysis, render_analysis, analysis_exa
 
 RUN_MODES = ['local', 'local-docker', 'local-apptainer', 'condor', 'jupiter']
 
+BOLD, RESET = "\033[1m", "\033[0m"
+UNDERLINE, NO_UNDERLINE = "\033[4m", "\033[24m"
+# leading symbol of a status line (format.ICONS["cli"]) -> color
+COLOR_OK = "\033[32m"
+COLOR_WARN = "\033[33m"
+COLOR_ERROR = "\033[31m"
 
 def describe_stage(stage):
     """One-line estimated stage for text status output."""
@@ -64,6 +70,7 @@ def _parser():
     images.add_argument('--repository', default='franaln/mg-pythia-delphes')
     images.add_argument('--remote', action='store_true', help='Query published Docker Hub tags instead of local images')
     images.add_argument('--json', action='store_true', dest='json_output')
+    images.add_argument('--path', action='store_true', help='Show path')
 
 
     # Create project
@@ -337,14 +344,26 @@ def main(argv=None):
             if args.json_output:
                 print(json.dumps({'backend': backend, 'remote': args.remote, 'images': entries}, indent=2))
             else:
-                for entry in entries:
-                    suffix = ' [recommended]' if entry['recommended'] else ''
-                    if not entry.get('available', True):
-                        suffix += ' [missing target]'
-                    target = entry.get('target') or entry.get('digest')
-                    print(entry['reference'] + suffix + (f' -> {target}' if target else ''))
+
+                imgs_recommended = [ entry for entry in entries if entry['recommended'] ]
+                imgs_all         = [ entry for entry in entries if not entry['recommended'] ]
+
+                if imgs_recommended:
+                    print(f'{COLOR_OK}{UNDERLINE}Recommended:{RESET}{NO_UNDERLINE}')
+                    for entry in imgs_recommended:
+                        target = entry.get('target') or entry.get('digest')
+                        spc = 40 - 18 - len(entry['name'])
+                        print(f'{COLOR_OK}mg-pythia-delphes-{entry["name"]}{RESET}' + ' '*spc + (f' -> {target}' if target else ''))
+
+                if imgs_all:
+                    print(f'\n{UNDERLINE}All images:{NO_UNDERLINE}')
+                    for entry in imgs_all:
+                        target = entry.get('target') or entry.get('digest')
+                        print(entry['reference'])
+
                 if not entries:
                     print('No images found')
+
             return 0
 
         if args.command == 'create':

@@ -1,7 +1,7 @@
 run:
   name: smoke_shower
   mode: condor
-  image: mg-pythia-delphes-3.5.6
+  image: mg-pythia-delphes-3.5.18
   nevents: 100
   njobs: 2
   outputs:

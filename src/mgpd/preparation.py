@@ -64,11 +64,12 @@ LAUNCH = re.compile(r'^\s*launch(\s|$)')
 # mg5 session alone leaves one worker. Saving both keys there before launch
 # makes the session values effective.
 SAVE_CORE_OPTIONS = 'save options RUN/Cards/me5_configuration.txt run_mode nb_core'
-# MadGraph (2.9 to 3.8.1 at least) adds two iterations to channels with more than
+# MadGraph (2.9 to 3.5.17, and up to 3.8.1) adds two iterations to channels with more than
 # one t-channel propagator, also in the partial jobs of a split integration (grid
 # mode -2), which do exactly one: their cross section comes out 3 times too low.
 # It affects loop-induced processes (split survey on several cores, and refine)
-# and any process with survey_splitting. Reported as mg5amcnlo/mg5amcnlo#513.
+# and any process with survey_splitting. Reported as mg5amcnlo/mg5amcnlo#513,
+# fixed in 3.5.18.
 # grep selects only drivers with the original condition: nothing changes in a
 # MadGraph that already has the fix, nor in NLO outputs, which have no driver.f.
 FIX_SPLIT_TCHANNEL = (

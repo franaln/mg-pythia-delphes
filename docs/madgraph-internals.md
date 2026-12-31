@@ -155,8 +155,8 @@ t-channel propagators (for example all of gg > hh and gg > hhj) are not affected
 
 mgpd corrects `driver.f` before `launch` (`FIX_SPLIT_TCHANNEL` in
 `preparation.py`): the two iterations are not added when the grid mode
-(`use_cut`) is -2. Integrations that are not split do not change. The same
-change was proposed to MadGraph (issue 513, pull request 514).
+(`use_cut`) is -2. Integrations that are not split do not change. MadGraph
+3.5.18 includes the same change (issue 513), and mgpd leaves it untouched.
 
 Splitting further trades some extra total CPU for shorter wall time. It helps
 when the active channels are fewer than the cores, typically the tail of the
@@ -189,7 +189,7 @@ common one. "Unweighted" files from 3.8.1 therefore need their weights:
 - LHCO files store no weights, so they cannot recover them: use LHE or ROOT;
 - merging: the `merge.pl` of older versions gives every event the same weight.
   Merging a production uses its own image; for loose archives pass the 3.8.1
-  image with `--image`, because the default is 3.5.6. Parallel gridruns use the
+  image with `--image`, because the default is 3.5.18. Parallel gridruns use the
   `merge.pl` in the gridpack.
 
 ## Where the time goes: CPU, not disk

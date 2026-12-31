@@ -10,6 +10,8 @@ from .storage import file_sha256
 
 IMAGE_DIRECTORY = Path('/opt/images')
 REPOSITORY = 'franaln/mg-pythia-delphes'
+# MadGraph version used when no image is configured (its recommended revision).
+DEFAULT_VERSION = '3.5.18'
 _DIGEST = r'sha256:[a-f0-9]{64}'
 
 

@@ -48,6 +48,20 @@ TOOLS = {
         'MG5aMC_PY8_interface_V1.3.tar.gz': 'https://madgraph.mi.infn.it/Downloads/MG5aMC_PY8_interface/MG5aMC_PY8_interface_V1.3.tar.gz',
         'TAUOLA.1.1.9-LHC.tar.gz': 'https://tauolapp.web.cern.ch/resources/TAUOLA.1.1.9/TAUOLA.1.1.9-LHC.tar.gz',
     },
+
+    # Same tools as 3.8.1. MadGraph from its release tag: no Launchpad package yet.
+    '3.5.18': {
+        'root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz': 'https://root.cern/download/root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz',
+        'MG5_aMC_v3.5.18.tar.gz': 'https://github.com/mg5amcnlo/mg5amcnlo/archive/refs/tags/v3.5.18.tar.gz',
+        'HepMC-HEPMC_02_06_09.tar.gz': 'https://gitlab.cern.ch/hepmc/HepMC/-/archive/HEPMC_02_06_09/HepMC-HEPMC_02_06_09.tar.gz',
+        'fastjet-3.4.2.tar.gz': 'https://fastjet.fr/repo/fastjet-3.4.2.tar.gz',
+        # CERN mirror: lhapdf.hepforge.org answers scripts with an anti-bot page.
+        'LHAPDF-6.5.5.tar.gz': 'https://lcgpackages.web.cern.ch/tarFiles/sources/MCGeneratorsTarFiles/LHAPDF-6.5.5.tar.gz',
+        'pythia8306.tgz': 'https://gitlab.com/Pythia8/releases/-/archive/pythia8306/releases-pythia8306.tar.gz',
+        'Delphes-3.5.0.tar.gz': 'https://github.com/delphes/delphes/archive/refs/tags/3.5.0.tar.gz',
+        'MG5aMC_PY8_interface_V1.3.tar.gz': 'https://madgraph.mi.infn.it/Downloads/MG5aMC_PY8_interface/MG5aMC_PY8_interface_V1.3.tar.gz',
+        'TAUOLA.1.1.9-LHC.tar.gz': 'https://tauolapp.web.cern.ch/resources/TAUOLA.1.1.9/TAUOLA.1.1.9-LHC.tar.gz',
+    },
 }
 
 PDFS = [

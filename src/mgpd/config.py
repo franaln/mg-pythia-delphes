@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from .models import MAX_SEED
-from .images import apptainer_reference, docker_reference
+from .images import DEFAULT_VERSION, apptainer_reference, docker_reference
 from .templates import _resource
 
 
@@ -541,7 +541,7 @@ def resolve_container_image(config_run, run_mode):
 
     reference = config_run.get('image')
     if run_mode == 'local-docker':
-        return docker_reference(reference or '3.5.6')
+        return docker_reference(reference or DEFAULT_VERSION)
     if run_mode in ('condor', 'jupiter', 'local-apptainer'):
-        return apptainer_reference(reference or '3.5.6')
+        return apptainer_reference(reference or DEFAULT_VERSION)
     raise ValueError(f'Unsupported execution mode: {run_mode}')

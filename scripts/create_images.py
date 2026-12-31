@@ -16,7 +16,7 @@ import tempfile
 import uuid
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-VERSIONS = ('3.3.2', '3.5.6', '3.8.1')
+VERSIONS = ('3.3.2', '3.5.6', '3.5.18', '3.8.1')
 
 # A quick installation check, not an event-generation / physics validation.
 CHECK = '''source /setup_mg_pythia_delphes.sh

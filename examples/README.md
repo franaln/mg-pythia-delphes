@@ -21,7 +21,7 @@ that directory. Use the installed `mgpd` command with the supplied YAML/cards.
 | `example_hh_loop` | Original loop-induced Higgs-pair production | Custom UFO model |
 
 The SM smoke examples request 100 events per job, two jobs per sample, the
-cores of one Condor slot, and image version `3.5.6`. `example6_input_dirs` has two samples (four
+cores of one Condor slot, and image version `3.5.18`. `example6_input_dirs` has two samples (four
 jobs total). The original physics examples retain their configurations and may
 be expensive even when the event count is reduced. In particular, the original
 Higgs examples import `SM_LQHH_MU2-LAM3-LAM1-LAM2`; preparation does not establish

@@ -167,7 +167,7 @@ def main():
     parser.add_argument('--execute', action='store_true', help='Authorize two original jobs and one recovery job')
     parser.add_argument('--output', type=Path, required=True, help='New isolated test directory')
     parser.add_argument('--resume', action='store_true', help='Continue a failed test before withholding/recovery; never resubmit the parent')
-    parser.add_argument('--image', default='mg-pythia-delphes-3.5.6')
+    parser.add_argument('--image', default='mg-pythia-delphes-3.5.18')
     parser.add_argument('--events', type=int, default=100)
     parser.add_argument('--timeout', type=int, default=1800, help='Seconds waiting per production')
     args = parser.parse_args()

@@ -228,9 +228,10 @@ class CheckedImageTests(unittest.TestCase):
                         'PYTHIA_VERSION': '8306', 'DELPHES_VERSION': '3.5.0',
                         'MG5aMC_PY8_INTERFACE_VERSION': '1.3',
                         'FASTJET_VERSION': '3.3.4' if version == '3.3.2' else '3.4.2',
-                        'LHAPDF_VERSION': {'3.3.2': '6.3.0', '3.5.6': '6.5.1', '3.8.1': '6.5.5'}[version],
+                        'LHAPDF_VERSION': {'3.3.2': '6.3.0', '3.5.6': '6.5.1', '3.5.18': '6.5.5', '3.8.1': '6.5.5'}[version],
                         'ROOT_VERSION': {'3.3.2': 'root_v6.24.02.Linux-ubuntu20-x86_64-gcc9.3.tar.gz',
                                          '3.5.6': 'root_v6.30.06.Linux-ubuntu20.04-x86_64-gcc9.4.tar.gz',
+                                         '3.5.18': 'root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz',
                                          '3.8.1': 'root_v6.30.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz'}[version]}
             self.assertEqual(versions(new), expected)
             self.assertNotRegex(new, r'(?:RUN|&&|;)\s*wget\s')

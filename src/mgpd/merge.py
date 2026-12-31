@@ -11,8 +11,10 @@ import sys
 import tarfile
 import tempfile
 
-DOCKER_IMAGE = 'franaln/mg-pythia-delphes:3.5.6'
-APPTAINER_IMAGE = '/mnt/R5/images/mg-pythia-delphes-3.5.6.sif'
+from .images import DEFAULT_VERSION, REPOSITORY
+
+DOCKER_IMAGE = f'{REPOSITORY}:{DEFAULT_VERSION}'
+APPTAINER_IMAGE = f'/mnt/R5/images/mg-pythia-delphes-{DEFAULT_VERSION}.sif'
 
 
 def build_merge_command(workdir, command, backend, image):

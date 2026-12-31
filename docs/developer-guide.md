@@ -207,7 +207,7 @@ from the original production so that alternate attempts are not double-counted.
 
 ```bash
 python scripts/test_condor_workflow.py --execute \
-  --image mg-pythia-delphes-3.5.6 --output test-results/condor-workflow-01
+  --image mg-pythia-delphes-3.5.18 --output test-results/condor-workflow-01
 ```
 
 This submits two parton-level jobs and one selected recovery job. It checks
@@ -398,7 +398,7 @@ Paste this prompt into the MCP client:
 
 ```text
 Test the candidate mgpd 0.7.8 MCP server named mgpd_jupiter on Jupiter.
-Use this image: /opt/images/mg-pythia-delphes-3.5.6.sif.
+Use this image: /opt/images/mg-pythia-delphes-3.5.18.sif.
 
 Use only that server's MCP tools/resources for this test. Do not fall back to
 SSH commands, shell tools, direct Python calls or direct file edits to bypass a
@@ -498,15 +498,17 @@ select `--engine docker` elsewhere. Podman builds explicitly use `--format docke
 so the Dockerfile `SHELL` instruction is preserved. If building directly with
 Podman, pass the same flag; OCI-format cached layers may have lost the Bash
 configuration, so use `--no-cache` once when retrying a build affected by this. The recipes use x86_64 ROOT binaries, so
-build on Jupiter. Supported MadGraph versions are 3.3.2, 3.5.6 and 3.8.1; do not
-use `latest`.
+build on Jupiter. Supported MadGraph versions are 3.3.2, 3.5.6, 3.5.18 and
+3.8.1; do not use `latest`.
 
-The 3.8.1 recipe keeps the tools of 3.5.6 except for what MadGraph's Python 3.10
-requirement brings: Ubuntu 22.04, its ROOT 6.30.06 binary and LHAPDF 6.5.5. It
-applies `images/mg_split_tchannel.patch` (see
+The 3.5.18 and 3.8.1 recipes keep the tools of 3.5.6 except for what MadGraph's
+Python 3.10 requirement brings: Ubuntu 22.04, its ROOT 6.30.06 binary and LHAPDF
+6.5.5. The 3.8.1 recipe applies `images/mg_split_tchannel.patch` (see
 [MadGraph internals](madgraph-internals.md#partial-jobs-and-t-channel-propagators)),
-to be removed when a MadGraph release includes the fix. Its sources have their
-own reviewed lock, so pass it when building:
+to be removed when a 3.8 release includes the fix. 3.5.18 already has it; its
+source is the GitHub release tag, and the recipe removes
+`bin/create_release.py`, which makes MadGraph run as a development version. Each
+of the two has its own reviewed lock, so pass it when building:
 
 ```bash
 python scripts/create_images.py --version 3.8.1 --revision r0 --build-jobs 4 \
@@ -608,10 +610,10 @@ repository. `--push` requires checks in the same invocation and retags the exact
 checked image ID. Install-only needs neither engine nor Apptainer/rootless-store
 access; it verifies checked SIF bytes and publishes complete temporary copies.
 The SIF and metadata are published individually, so inspect both after an
-interruption. The destination defaults to `/mnt/R5/images` and must exist. Use
-`--install-dir /opt/images` to choose another directory. Setting `--install-dir`
-alone does not install anything; installation requires `--install`. No
-synchronization between `/mnt/R5/images` and `/opt/images` is assumed. Keep metadata with its SIF.
+interruption. The destination defaults to `/mnt/R5/images` and must exist; on
+Jupiter it is a link to `/opt/images`, which the system copies to the worker
+nodes. `--install-dir` chooses another directory; installation requires
+`--install`. Keep metadata with its SIF.
 
 Use `--recommend` with an explicit revision to select the validated default.
 For a SIF it atomically updates `mg-pythia-delphes-VERSION.sif` to a relative
@@ -640,16 +642,18 @@ mgpd images --remote                # Published Docker Hub tags; needs network
 ```
 
 The version aliases are the recommended images, rather than the highest
-revision discovered. `run.image` may select `3.5.6`, `3.5.6-r1`, a SIF path, or
-an explicit Docker reference appropriate to the backend. Preparation requires
-an installed image: pull Docker images beforehand with `docker pull REFERENCE`.
-Docker preparation inspects metadata only and pins a repository digest, or the
-local content ID for images without a repository digest. Locally cached tags
-are used as installed; pull again explicitly to refresh a moved remote alias.
-SIF preparation resolves the real path and hashes the file. Hashing large SIFs
-adds preparation time. Execution checks the SIF again before running/submitting.
-Updating a recommended alias affects future preparations, not saved plans or
-recoveries. Keep the referenced revision files available and unchanged.
+revision discovered. Without `run.image`, mgpd uses the alias of
+`DEFAULT_VERSION` (`src/mgpd/images.py`). `run.image` may select `3.5.6`,
+`3.5.6-r1`, a SIF path, or an explicit Docker reference appropriate to the
+backend. Preparation requires an installed image: pull Docker images beforehand
+with `docker pull REFERENCE`. Docker preparation inspects metadata only and
+pins a repository digest, or the local content ID for images without a
+repository digest. Locally cached tags are used as installed; pull again
+explicitly to refresh a moved remote alias. SIF preparation resolves the real
+path and hashes the file. Hashing large SIFs adds preparation time. Execution
+checks the SIF again before running/submitting. Updating a recommended alias
+affects future preparations, not saved plans or recoveries. Keep the referenced
+revision files available and unchanged.
 
 Old prepared plans without an immutable image identity remain inspectable,
 but must be prepared again before execution. Discovery and validation do not

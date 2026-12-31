@@ -45,15 +45,15 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(config['options']['seed'], 'RANDOM')
 
     def test_backend_defaults_and_overrides(self):
-        for mode, image in [('local-docker', 'franaln/mg-pythia-delphes:3.5.6'),
-                            ('local-apptainer', '/opt/images/mg-pythia-delphes-3.5.6.sif'),
-                            ('condor', 'mg-pythia-delphes-3.5.6')]:
+        for mode, image in [('local-docker', 'franaln/mg-pythia-delphes:3.5.18'),
+                            ('local-apptainer', '/opt/images/mg-pythia-delphes-3.5.18.sif'),
+                            ('condor', 'mg-pythia-delphes-3.5.18')]:
             project = create_project(self.root / mode, template='proc', mode=mode, name='physics', nevents=50, njobs=2, seed=101)
             self.assertEqual(load_project_config(project['directory'])['run']['image'], image)
             self.assertEqual(load_project_config(project['directory'])['run']['name'], 'physics')
         with patch('mgpd.config.socket.gethostname', return_value='jupiter'):
             project = create_project(self.root / 'local', template='proc')
-            self.assertEqual(load_project_config(project['directory'])['run']['image'], '/opt/images/mg-pythia-delphes-3.5.6.sif')
+            self.assertEqual(load_project_config(project['directory'])['run']['image'], '/opt/images/mg-pythia-delphes-3.5.18.sif')
         for hostname in ('jupiter', 'workstation'):
             with self.subTest(hostname=hostname), patch('mgpd.config.socket.gethostname', return_value=hostname):
                 project = create_project(self.root / ('custom-' + hostname), template='proc', image='custom.sif')

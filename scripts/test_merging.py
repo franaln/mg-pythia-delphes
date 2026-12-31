@@ -170,7 +170,7 @@ def main():
     parser.add_argument('--production', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True, help='New test directory')
     parser.add_argument('--backend', choices=['local-apptainer', 'local-docker'], default='local-apptainer')
-    parser.add_argument('--image', default='/mnt/R5/images/mg-pythia-delphes-3.5.6.sif')
+    parser.add_argument('--image', default='/mnt/R5/images/mg-pythia-delphes-3.5.18.sif')
     parser.add_argument('--timeout', type=int, default=600, help='Seconds per merge invocation')
     args = parser.parse_args()
     args.output = args.output.absolute()

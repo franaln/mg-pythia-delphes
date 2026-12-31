@@ -43,4 +43,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      - run: python3 images/sources.py check --version 3.5.18 --lock images/sources-3.5.18.lock.json
       - run: python3 images/sources.py check --version 3.8.1 --lock images/sources-3.8.1.lock.json

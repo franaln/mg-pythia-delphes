@@ -216,7 +216,7 @@ are not affected and keep the settings they were prepared with.
 
 ### Split-integration bug
 
-MadGraph (2.9 to 3.8.1 at least) has a bug in the integrations it splits into
+MadGraph (2.9 to 3.5.17, and up to 3.8.1) has a bug in the integrations it splits into
 partial jobs: channels with two or more t-channel propagators get a cross
 section 3 times too low, which biases both the total and the event mix. It
 affects loop-induced processes, on any number of cores, and any other process

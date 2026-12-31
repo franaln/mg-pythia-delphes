@@ -8,6 +8,7 @@ import tempfile
 import yaml
 from .config import (imported_model, is_bundled_param_card, resolve_run_mode, uses_bundled_param_card_model,
                      validate_config)
+from .images import DEFAULT_VERSION, apptainer_reference, docker_reference
 from .preparation import prepare_production
 from .templates import load_template, _resource
 
@@ -79,9 +80,9 @@ def create_project(directory, *, template, name=None, level='parton', mode='loca
 
     if image is None:
         resolved = resolve_run_mode(mode)
-        image = ('franaln/mg-pythia-delphes:3.5.6' if resolved == 'local-docker' else
-                 '/opt/images/mg-pythia-delphes-3.5.6.sif' if resolved == 'local-apptainer' else
-                 'mg-pythia-delphes-3.5.6')
+        image = (docker_reference(DEFAULT_VERSION) if resolved == 'local-docker' else
+                 apptainer_reference(DEFAULT_VERSION) if resolved == 'local-apptainer' else
+                 f'mg-pythia-delphes-{DEFAULT_VERSION}')
     if not isinstance(image, str) or not image.strip():
         raise ValueError('Image must be a nonempty string')
 

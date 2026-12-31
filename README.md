@@ -50,7 +50,7 @@ mgpd validate-config my-config/config.yml
 run:
   name: dielectron
   mode: condor
-  image: mg-pythia-delphes-3.5.6
+  image: mg-pythia-delphes-3.5.18
   nevents: 100        # per job
   njobs: 2
   outputs: [lhe, log]
