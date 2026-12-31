@@ -2,6 +2,7 @@
 import argparse
 from contextlib import nullcontext, redirect_stdout
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,48 @@ UNDERLINE, NO_UNDERLINE = "\033[4m", "\033[24m"
 COLOR_OK = "\033[32m"
 COLOR_WARN = "\033[33m"
 COLOR_ERROR = "\033[31m"
+
+
+def _style(text, *codes):
+    """Apply terminal styles, only when a person reads the output."""
+    if not sys.stdout.isatty() or os.environ.get('NO_COLOR'):
+        return text
+    return ''.join(codes) + text + RESET
+
+
+def print_images(entries, show_path=False):
+    """List recommended images first, then all the others."""
+    if not entries:
+        print('No images found')
+        return
+
+    def label(path):
+        path = Path(path)
+        return str(path) if show_path else path.name[:-len('.sif')] if path.suffix == '.sif' else path.name
+
+    rows = []
+    for entry in entries:
+        if 'target' in entry:  # SIF file; Docker entries have a digest instead
+            rows.append((entry, label(entry['reference']), label(entry['target'])))
+        else:
+            rows.append((entry, entry['reference'], entry.get('digest')))
+
+    recommended = [row for row in rows if row[0]['recommended']]
+    others = [row for row in rows if not row[0]['recommended']]
+    if recommended:
+        print(_style('Recommended:', COLOR_OK, UNDERLINE))
+        width = max(len(name) for _, name, _ in recommended)
+        for entry, name, target in recommended:
+            available = entry.get('available', True)
+            print(_style(name, COLOR_OK if available else COLOR_ERROR) + ' ' * (width - len(name))
+                  + (f' -> {target}' if target else '') + ('' if available else ' [missing target]'))
+    if others:
+        if recommended:
+            print()
+        print(_style('Other images:' if recommended else 'Images:', UNDERLINE))
+        for entry, name, _ in others:
+            print(name + ('' if entry.get('available', True) else ' [missing target]'))
+
 
 def describe_stage(stage):
     """One-line estimated stage for text status output."""
@@ -70,7 +113,7 @@ def _parser():
     images.add_argument('--repository', default='franaln/mg-pythia-delphes')
     images.add_argument('--remote', action='store_true', help='Query published Docker Hub tags instead of local images')
     images.add_argument('--json', action='store_true', dest='json_output')
-    images.add_argument('--path', action='store_true', help='Show path')
+    images.add_argument('--path', action='store_true', help='Show the full path of each SIF image instead of its name')
 
 
     # Create project
@@ -344,26 +387,7 @@ def main(argv=None):
             if args.json_output:
                 print(json.dumps({'backend': backend, 'remote': args.remote, 'images': entries}, indent=2))
             else:
-
-                imgs_recommended = [ entry for entry in entries if entry['recommended'] ]
-                imgs_all         = [ entry for entry in entries if not entry['recommended'] ]
-
-                if imgs_recommended:
-                    print(f'{COLOR_OK}{UNDERLINE}Recommended:{RESET}{NO_UNDERLINE}')
-                    for entry in imgs_recommended:
-                        target = entry.get('target') or entry.get('digest')
-                        spc = 40 - 18 - len(entry['name'])
-                        print(f'{COLOR_OK}mg-pythia-delphes-{entry["name"]}{RESET}' + ' '*spc + (f' -> {target}' if target else ''))
-
-                if imgs_all:
-                    print(f'\n{UNDERLINE}All images:{NO_UNDERLINE}')
-                    for entry in imgs_all:
-                        target = entry.get('target') or entry.get('digest')
-                        print(entry['reference'])
-
-                if not entries:
-                    print('No images found')
-
+                print_images(entries, show_path=args.path)
             return 0
 
         if args.command == 'create':

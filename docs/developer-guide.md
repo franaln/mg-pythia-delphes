@@ -636,6 +636,7 @@ candidate without moving the default. Keep published revision names unchanged.
 
 ```bash
 mgpd images                         # Apptainer on jupiter; Docker elsewhere
+mgpd images --path                  # Full SIF paths instead of names
 mgpd images --backend local-apptainer --directory /opt/images --json
 mgpd images --backend local-docker  # Locally installed Docker tags
 mgpd images --remote                # Published Docker Hub tags; needs network

@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -107,6 +108,31 @@ class ImageIdentityTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(len(json.loads(output.getvalue())['images']), 2)
         self.assertEqual(before, sorted(self.root.iterdir()))
+
+    def list_images(self, *arguments, tty=False, environment=None):
+        output = io.StringIO()
+        output.isatty = lambda: tty
+        with redirect_stdout(output), patch.dict('os.environ', environment or {}):
+            if environment is None:
+                os.environ.pop('NO_COLOR', None)
+            self.assertEqual(main(['images', '--backend', 'local-apptainer', '--directory', str(self.root), *arguments]), 0)
+        return output.getvalue()
+
+    def test_text_listing_shows_names_or_paths(self):
+        self.assertEqual(self.list_images().splitlines(),
+                         ['Recommended:', 'mg-pythia-delphes-3.5.6 -> mg-pythia-delphes-3.5.6-r1', '',
+                          'Other images:', 'mg-pythia-delphes-3.5.6-r1'])
+        self.assertEqual(self.list_images('--path').splitlines(),
+                         ['Recommended:', f'{self.alias} -> {self.revision}', '', 'Other images:', str(self.revision)])
+
+    def test_text_listing_marks_missing_targets(self):
+        self.revision.unlink()
+        self.assertIn('-> mg-pythia-delphes-3.5.6-r1 [missing target]', self.list_images())
+
+    def test_text_listing_uses_color_only_on_a_terminal(self):
+        self.assertNotIn('\033', self.list_images())
+        self.assertIn('\033', self.list_images(tty=True))
+        self.assertNotIn('\033', self.list_images(tty=True, environment={'NO_COLOR': '1'}))
 
     def test_remote_catalog_paginates_and_handles_errors(self):
         first = io.BytesIO(json.dumps({'results': [{'name': '3.5.6', 'digest': DIGEST}],
